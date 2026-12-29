@@ -1,0 +1,2 @@
+﻿emby_user_id,username,expire_at,is_whitelist,max_stream,monthly_request_quota,monthly_request_used,note,status,local_password_hash,plain_password
+替换为EmbyUserId,示例用户,2026-12-31,false,2,,0,示例备注,active,,

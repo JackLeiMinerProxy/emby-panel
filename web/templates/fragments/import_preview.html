@@ -1,0 +1,41 @@
+{{define "import_preview"}}
+<div class="alert alert-info py-2 small">
+  文件：{{.Filename}} ·
+  同步创建/更新 Emby 用户：{{if .SyncEmby}}是{{else}}否{{end}} ·
+  冲突策略：{{if eq .Conflict "skip"}}跳过{{else if eq .Conflict "overwrite_policy"}}覆盖 Policy{{else}}重置密码{{end}} ·
+  失败处理：{{if eq .FailMode "rollback"}}整体回滚{{else}}跳过失败行并记录{{end}}
+</div>
+<div class="table-responsive import-preview-scroll">
+  <table class="table table-sm align-middle">
+    <thead>
+      <tr><th>行</th><th>Emby ID</th><th>用户名</th><th>到期</th><th>白名单</th><th>并发</th><th>额度</th><th>判定</th><th>校验结果</th></tr>
+    </thead>
+    <tbody>
+      {{range .Rows}}
+      <tr class="{{if .Errors}}table-danger{{end}}">
+        <td>{{.Line}}</td>
+        <td class="small text-break">{{.EmbyUserID}}</td>
+        <td>{{.Username}}</td>
+        <td class="small">{{.ExpireAt}}</td>
+        <td class="small">{{.IsWhitelist}}</td>
+        <td>{{.MaxStream}}</td>
+        <td>{{.Quota}}</td>
+        <td>
+          {{if eq .Action "new"}}<span class="badge bg-success">新增</span>
+          {{else if eq .Action "update"}}<span class="badge bg-primary">更新</span>
+          {{else}}—{{end}}
+        </td>
+        <td class="small text-danger">{{range .Errors}}{{.}}；{{end}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+<form method="post" action="/admin/import/commit" hx-post="/admin/import/commit" hx-target="#import-result" class="mt-2 d-flex align-items-center gap-2 flex-wrap">
+  <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+  <input type="hidden" name="token" value="{{.Token}}">
+  <button class="btn btn-primary">确认入库</button>
+  <span class="text-muted small">入库走数据库事务；明文密码仅此刻短暂驻留内存，入库后立即清除。</span>
+</form>
+<div id="import-result" class="mt-2"></div>
+{{end}}

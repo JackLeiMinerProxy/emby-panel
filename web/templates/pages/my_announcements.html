@@ -1,0 +1,28 @@
+{{define "content"}}
+<h1 class="h3 mb-3">公告</h1>
+<div class="row g-3">
+  {{range .Announcements}}
+  <div class="col-12 col-lg-6">
+    <div class="card h-100">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span>{{annKindText .Kind}}</span>
+        <span>
+          <span class="badge bg-secondary">v{{.Version}}</span>
+          {{if .Enabled}}<span class="badge bg-success">已启用</span>{{else}}<span class="badge bg-light text-dark border">未启用</span>{{end}}
+        </span>
+      </div>
+      <div class="card-body">
+        {{if .Content}}
+          <div class="announce-content">{{.Content}}</div>
+        {{else}}
+          <p class="text-muted mb-0">暂无内容</p>
+        {{end}}
+        <div class="small text-muted mt-2">更新于 {{fmtTime .UpdatedAt}}</div>
+      </div>
+    </div>
+  </div>
+  {{else}}
+  <div class="col-12"><p class="text-muted">暂无公告</p></div>
+  {{end}}
+</div>
+{{end}}

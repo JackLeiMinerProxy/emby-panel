@@ -1,0 +1,139 @@
+{{define "user_detail_frag"}}
+<div id="ud-msg"></div>
+
+<div class="card mb-3">
+  <div class="card-body">
+    <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+      <h2 class="h5 mb-0">{{.U.Username}}</h2>
+      {{if .U.IsWhitelist}}<span class="badge bg-success">白名单 · 永不过期</span>{{end}}
+      {{if .U.IsAdminEmby}}<span class="badge bg-dark">Emby 管理员</span>{{end}}
+      <span class="badge {{if eq .U.Status "active"}}bg-success{{else if eq .U.Status "disabled"}}bg-danger{{else}}bg-secondary{{end}}">{{userStatusText .U.Status}}</span>
+    </div>
+    <div class="small text-muted text-break">Emby UserId：{{.U.EmbyUserID}} · 创建：{{fmtTime .U.CreatedAt}}</div>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-12 col-lg-6">
+    <div class="card h-100">
+      <div class="card-header">基础与配额设置</div>
+      <div class="card-body">
+        <form method="post" action="/admin/users/{{.U.ID}}/save" hx-post="/admin/users/{{.U.ID}}/save" hx-target="#ud-msg">
+          <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+          <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" name="is_whitelist" value="1" id="ud-whitelist" {{if .U.IsWhitelist}}checked{{end}}>
+            <label class="form-check-label" for="ud-whitelist">白名单（永不过期、不受时效拦截；<strong>不豁免求片额度</strong>）</label>
+          </div>
+          <div class="row g-2 mb-3">
+            <div class="col-6">
+              <label class="form-label">并发播放配额（0=不限）</label>
+              <input type="number" class="form-control" name="max_stream" min="0" max="100" value="{{.U.MaxStream}}">
+            </div>
+            <div class="col-6">
+              <label class="form-label">自定义月度求片额度</label>
+              <input type="number" class="form-control" name="monthly_request_quota" min="0" placeholder="留空=跟随全局" value="{{if .U.MonthlyRequestQuota}}{{.U.MonthlyRequestQuota}}{{end}}">
+            </div>
+          </div>
+          <div class="row g-2 mb-3">
+            <div class="col-6">
+              <label class="form-label">到期时间（留空=未设置）</label>
+              <input type="text" class="form-control" name="expire_at" placeholder="2026-12-31" value="{{fmtDatePtr .U.ExpireAt}}">
+            </div>
+            <div class="col-6">
+              <label class="form-label">启用状态（同步 Emby）</label>
+              <select name="status" class="form-select">
+                <option value="active" {{if eq .U.Status "active"}}selected{{end}}>正常</option>
+                <option value="disabled" {{if eq .U.Status "disabled"}}selected{{end}}>禁用</option>
+              </select>
+            </div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">备注</label>
+            <textarea class="form-control" name="note" rows="2" maxlength="500">{{.U.Note}}</textarea>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">封禁备注</label>
+            <textarea class="form-control" name="ban_note" rows="2" maxlength="500">{{.U.BanNote}}</textarea>
+          </div>
+          <button class="btn btn-primary">保存</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-12 col-lg-6">
+    <div class="card mb-3">
+      <div class="card-header">续费（在原到期时间上叠加，不覆盖）</div>
+      <div class="card-body">
+        <form method="post" action="/admin/users/{{.U.ID}}/renew" hx-post="/admin/users/{{.U.ID}}/renew" hx-target="#ud-msg" class="d-flex gap-2 flex-wrap align-items-end">
+          <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+          <div>
+            <label class="form-label">天数</label>
+            <input type="number" class="form-control" name="days" id="renew-days" min="1" max="36500" value="30" style="width:7rem">
+          </div>
+          <div class="d-flex gap-1 flex-wrap">
+            {{range .Presets}}
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-fill-days="{{.}}" data-fill-target="renew-days">{{.}} 天</button>
+            {{end}}
+          </div>
+          <div class="flex-grow-1" style="min-width:10rem">
+            <label class="form-label">备注</label>
+            <input type="text" class="form-control" name="note" maxlength="200">
+          </div>
+          <button class="btn btn-primary">续费</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="card mb-3">
+      <div class="card-header">重置 Emby 密码（调用 Emby API，面板凭证同步双存）</div>
+      <div class="card-body">
+        <form method="post" action="/admin/users/{{.U.ID}}/password/emby" hx-post="/admin/users/{{.U.ID}}/password/emby" hx-target="#ud-msg" class="d-flex gap-2 flex-wrap">
+          <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+          <input type="password" class="form-control" name="new_password" placeholder="新密码（6~72 位）" minlength="6" maxlength="72" required style="max-width:16rem" autocomplete="new-password">
+          <button class="btn btn-warning">重置 Emby 密码</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">设置面板本地密码（bcrypt + AES-GCM 强制双存）</div>
+      <div class="card-body">
+        <form method="post" action="/admin/users/{{.U.ID}}/password/local" hx-post="/admin/users/{{.U.ID}}/password/local" hx-target="#ud-msg" class="d-flex gap-2 flex-wrap">
+          <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+          <input type="password" class="form-control" name="new_password" placeholder="新密码（6~72 位）" minlength="6" maxlength="72" required style="max-width:16rem" autocomplete="new-password">
+          <button class="btn btn-warning">设置本地密码</button>
+        </form>
+        <p class="small text-muted mt-2 mb-0">明文仅瞬间驻留内存，不裸落存储；操作记入审计日志。</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card mt-3">
+  <div class="card-header">续费 / 兑换台账</div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-sm mb-0 align-middle">
+        <thead><tr><th>时间</th><th>类型</th><th>操作人</th><th>天数</th><th>旧到期</th><th>新到期</th><th>卡密</th><th>备注</th></tr></thead>
+        <tbody>
+          {{range .Renewals}}
+          <tr>
+            <td class="small">{{fmtTime .CreatedAt}}</td>
+            <td class="small">{{renewKindText .Kind}}</td>
+            <td class="small">{{.Operator}}</td>
+            <td>{{if .PackageDays}}+{{.PackageDays}}{{else}}—{{end}}</td>
+            <td class="small">{{fmtTimePtr .OldExpireAt}}</td>
+            <td class="small">{{fmtTimePtr .NewExpireAt}}</td>
+            <td class="small text-break">{{.Code}}</td>
+            <td class="small">{{.Note}}</td>
+          </tr>
+          {{else}}
+          <tr><td colspan="8" class="text-muted">暂无记录</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{{end}}

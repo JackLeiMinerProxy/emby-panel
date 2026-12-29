@@ -1,0 +1,64 @@
+{{define "content"}}
+<h1 class="h3 mb-3">公告配置</h1>
+<p class="small text-muted">站外公告与站内公告相互独立。修改内容自动递增版本号，全部用户的阅读标记随之失效并重新弹窗；弹窗顺序为先站外、后站内。公告文本按纯文本转义输出。</p>
+
+<div class="row g-3">
+  <div class="col-12 col-lg-6">
+    <div class="card h-100">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span>站外公告</span><span class="badge bg-secondary">v{{.External.Version}}</span>
+      </div>
+      <div class="card-body">
+        <div id="ann-msg-external"></div>
+        <form method="post" action="/admin/announcements/save" hx-post="/admin/announcements/save" hx-target="#ann-msg-external">
+          <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+          <input type="hidden" name="kind" value="external">
+          <div class="form-check form-switch mb-2">
+            <input class="form-check-input" type="checkbox" name="enabled" value="1" id="ext-enabled" {{if .External.Enabled}}checked{{end}}>
+            <label class="form-check-label" for="ext-enabled">启用弹窗</label>
+          </div>
+          <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" name="must_read" value="1" id="ext-mustread" {{if .External.MustRead}}checked{{end}}>
+            <label class="form-check-label" for="ext-mustread">必须阅读完毕才允许关闭（滚动到底部激活关闭按钮）</label>
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="ext-content">公告内容（纯文本，≤20000 字符）</label>
+            <textarea class="form-control" id="ext-content" name="content" rows="8" maxlength="20000">{{.External.Content}}</textarea>
+          </div>
+          <div class="small text-muted mb-2">最近更新：{{fmtTime .External.UpdatedAt}}</div>
+          <button class="btn btn-primary">保存站外公告</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-12 col-lg-6">
+    <div class="card h-100">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span>站内公告</span><span class="badge bg-secondary">v{{.Internal.Version}}</span>
+      </div>
+      <div class="card-body">
+        <div id="ann-msg-internal"></div>
+        <form method="post" action="/admin/announcements/save" hx-post="/admin/announcements/save" hx-target="#ann-msg-internal">
+          <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+          <input type="hidden" name="kind" value="internal">
+          <div class="form-check form-switch mb-2">
+            <input class="form-check-input" type="checkbox" name="enabled" value="1" id="inn-enabled" {{if .Internal.Enabled}}checked{{end}}>
+            <label class="form-check-label" for="inn-enabled">启用弹窗</label>
+          </div>
+          <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" name="must_read" value="1" id="inn-mustread" {{if .Internal.MustRead}}checked{{end}}>
+            <label class="form-check-label" for="inn-mustread">必须阅读完毕才允许关闭（滚动到底部激活关闭按钮）</label>
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="inn-content">公告内容（纯文本，≤20000 字符）</label>
+            <textarea class="form-control" id="inn-content" name="content" rows="8" maxlength="20000">{{.Internal.Content}}</textarea>
+          </div>
+          <div class="small text-muted mb-2">最近更新：{{fmtTime .Internal.UpdatedAt}}</div>
+          <button class="btn btn-primary">保存站内公告</button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{{end}}

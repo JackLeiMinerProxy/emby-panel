@@ -1,0 +1,67 @@
+{{define "content"}}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h3 mb-0">求片管理</h1>
+  <a class="btn btn-outline-secondary btn-sm" href="/admin/export/requests">导出求片记录 CSV</a>
+</div>
+
+<form class="d-flex gap-2 mb-3" method="get" action="/admin/requests">
+  <select name="status" class="form-select form-select-sm w-auto">
+    <option value="">全部状态</option>
+    <option value="requested" {{if eq .Status "requested"}}selected{{end}}>已求片</option>
+    <option value="downloading" {{if eq .Status "downloading"}}selected{{end}}>下载中</option>
+    <option value="completed" {{if eq .Status "completed"}}selected{{end}}>已入库</option>
+    <option value="rejected" {{if eq .Status "rejected"}}selected{{end}}>已拒绝</option>
+  </select>
+  <button class="btn btn-sm btn-primary">筛选</button>
+</form>
+
+<div id="req-msg"></div>
+
+<div class="table-responsive">
+  <table class="table table-hover align-middle">
+    <thead>
+      <tr><th>影片</th><th>提交用户</th><th>类型 / TMDB</th><th>状态</th><th>占用额度</th><th>提交时间</th><th>管理员备注</th><th style="min-width:14rem">操作</th></tr>
+    </thead>
+    <tbody>
+      {{range .Requests}}
+      <tr>
+        <td>
+          <div class="d-flex gap-2 align-items-start">
+            {{$p := posterURL .PosterPath}}
+            {{if $p}}<img src="{{$p}}" alt="" class="poster-thumb" loading="lazy">{{end}}
+            <div class="min-w-0">
+              <div class="text-break">{{.Title}} {{if .Year}}<span class="text-muted">({{.Year}})</span>{{end}}</div>
+              <div class="small text-muted overview-clamp">{{.Overview}}</div>
+            </div>
+          </div>
+        </td>
+        <td class="small">{{.Username}}</td>
+        <td class="small">{{mediaText .MediaType}}<div class="text-muted">{{.TmdbID}}</div></td>
+        <td><span class="badge bg-{{reqStatusClass .Status}}">{{reqStatusText .Status}}</span></td>
+        <td class="small">{{if .ConsumesQuota}}是{{else}}否{{end}}{{if .GiftConsumed}}<div class="text-muted">含赠送</div>{{end}}</td>
+        <td class="small">{{fmtTime .CreatedAt}}</td>
+        <td class="small note-clamp">{{.AdminNote}}</td>
+        <td>
+          <form method="post" action="/admin/requests/{{.ID}}/status"
+                hx-post="/admin/requests/{{.ID}}/status" hx-target="#req-msg" class="d-flex gap-1 flex-wrap">
+            <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+            <select name="status" class="form-select form-select-sm w-auto">
+              <option value="requested" {{if eq .Status "requested"}}selected{{end}}>已求片</option>
+              <option value="downloading" {{if eq .Status "downloading"}}selected{{end}}>下载中</option>
+              <option value="completed" {{if eq .Status "completed"}}selected{{end}}>已入库</option>
+              <option value="rejected" {{if eq .Status "rejected"}}selected{{end}}>已拒绝</option>
+            </select>
+            <input type="text" name="admin_note" class="form-control form-control-sm" placeholder="备注回复" maxlength="500" value="{{.AdminNote}}" style="min-width:8rem">
+            <button class="btn btn-sm btn-primary">保存</button>
+          </form>
+        </td>
+      </tr>
+      {{else}}
+      <tr><td colspan="8" class="text-muted">暂无求片记录</td></tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+{{template "pagination" .PageInfo}}
+<p class="small text-muted">状态变更将触发 Webhook 钩子（如已配置），便于对接 MoviePilot。</p>
+{{end}}

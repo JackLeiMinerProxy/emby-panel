@@ -1,0 +1,18 @@
+{{define "content"}}
+<div class="row justify-content-center">
+  <div class="col-12 col-md-8 col-lg-6">
+    <div class="card border-danger">
+      <div class="card-body text-center p-4">
+        <h1 class="h4 text-danger">出错了（{{.Code}}）</h1>
+        <p class="mb-3">{{.Msg}}</p>
+        {{if .Sess}}
+          {{if eq .Sess.Role "admin"}}<a class="btn btn-primary" href="/admin">返回仪表盘</a>
+          {{else}}<a class="btn btn-primary" href="/me">返回我的主页</a>{{end}}
+        {{else}}
+          <a class="btn btn-primary" href="/login">返回登录</a>
+        {{end}}
+      </div>
+    </div>
+  </div>
+</div>
+{{end}}

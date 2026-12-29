@@ -1,0 +1,17 @@
+{{define "pagination"}}
+{{if gt .Pages 1}}
+<nav aria-label="分页">
+  <ul class="pagination pagination-sm flex-wrap">
+    <li class="page-item {{if not .HasPrev}}disabled{{end}}">
+      <a class="page-link" href="{{.Link .Prev}}">上一页</a>
+    </li>
+    <li class="page-item disabled">
+      <span class="page-link">第 {{.Page}} / {{.Pages}} 页 · 共 {{.Total}} 条</span>
+    </li>
+    <li class="page-item {{if not .HasNext}}disabled{{end}}">
+      <a class="page-link" href="{{.Link .Next}}">下一页</a>
+    </li>
+  </ul>
+</nav>
+{{end}}
+{{end}}

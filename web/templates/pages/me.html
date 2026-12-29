@@ -1,0 +1,139 @@
+{{define "content"}}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h3 mb-0">我的主页</h1>
+  <div class="d-flex gap-2">
+    <a class="btn btn-primary btn-sm" href="/me/request/new">提交求片</a>
+    <a class="btn btn-outline-secondary btn-sm" href="/me/requests">我的求片</a>
+    <a class="btn btn-outline-secondary btn-sm" href="/me/announcements">公告</a>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-12 col-lg-5">
+    <div class="card mb-3">
+      <div class="card-header">账户信息</div>
+      <div class="card-body">
+        <div class="d-flex align-items-center gap-3 mb-3">
+          {{if .U.AvatarURL}}<img src="{{.U.AvatarURL}}" alt="" class="avatar-lg">{{end}}
+          <div>
+            <div class="h5 mb-1">{{.U.Username}}</div>
+            {{if .U.IsWhitelist}}
+              <span class="badge bg-success fs-6">白名单 · 永不过期</span>
+            {{else if .U.ExpireAt}}
+              <span class="badge {{if and (gt .Threshold 0) (lt .U.RemainingDays .Threshold)}}bg-warning text-dark{{else}}bg-primary{{end}} fs-6">正常时效 · 剩余 {{.U.RemainingDays}} 天</span>
+              <div class="small text-muted mt-1">到期时间：{{fmtTimePtr .U.ExpireAt}}</div>
+              {{if and (gt .Threshold 0) (lt .U.RemainingDays .Threshold)}}
+                <div class="small text-danger mt-1">账户即将到期，求片将被拦截，请先续费。</div>
+              {{end}}
+            {{else}}
+              <span class="badge bg-secondary">未设置到期时间</span>
+            {{end}}
+          </div>
+        </div>
+        <ul class="list-group list-group-flush small">
+          <li class="list-group-item d-flex justify-content-between px-0"><span>并发播放配额</span><strong>{{if .U.MaxStream}}{{.U.MaxStream}} 路{{else}}不限{{end}}</strong></li>
+          <li class="list-group-item d-flex justify-content-between px-0"><span>当月求片额度</span><strong>{{.U.EffectiveQuota}}{{if .U.GiftBalance}} + 赠送 {{.U.GiftBalance}}{{end}}</strong></li>
+          <li class="list-group-item d-flex justify-content-between px-0"><span>当月已用 / 剩余</span><strong>{{.U.MonthlyRequestUsed}} / {{.U.RemainingQuota}}</strong></li>
+          <li class="list-group-item d-flex justify-content-between px-0"><span>登录方式</span><strong>{{if .HasLocalPassword}}面板本地密码{{else}}Emby 账号密码{{end}}</strong></li>
+        </ul>
+        <p class="small text-muted mt-2 mb-0">白名单不豁免求片额度；每月 1 号自动清零当月已用计数。</p>
+      </div>
+    </div>
+
+    <div class="card mb-3">
+      <div class="card-header">卡密兑换续费</div>
+      <div class="card-body">
+        <div id="redeem-msg"></div>
+        <form method="post" action="/me/redeem" hx-post="/me/redeem" hx-target="#redeem-msg" class="d-flex gap-2 flex-wrap">
+          <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+          <input type="text" class="form-control font-monospace text-uppercase" name="code" placeholder="XXXX-XXXX-XXXX-XXXX" maxlength="64" required style="max-width:18rem" autocomplete="off">
+          <button class="btn btn-primary">兑换</button>
+        </form>
+        <p class="small text-muted mt-2 mb-0">非白名单在原到期时间上叠加卡密绑定天数；白名单兑换只记录台账，不改变时效与配额。</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">修改密码</div>
+      <div class="card-body">
+        <div id="pw-msg"></div>
+        <form method="post" action="/me/password" hx-post="/me/password" hx-target="#pw-msg">
+          <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+          <div class="mb-2">
+            <label class="form-label small">修改类型</label>
+            <select name="mode" class="form-select form-select-sm">
+              <option value="local">面板本地密码</option>
+              {{if .EmbyReady}}<option value="emby">Emby 密码</option>{{end}}
+            </select>
+          </div>
+          <div class="mb-2">
+            <input type="password" class="form-control form-control-sm" name="old_password" placeholder="原密码" maxlength="72" required autocomplete="current-password">
+          </div>
+          <div class="mb-2">
+            <input type="password" class="form-control form-control-sm" name="new_password" placeholder="新密码（6~72 位）" minlength="6" maxlength="72" required autocomplete="new-password">
+          </div>
+          <button class="btn btn-primary btn-sm">修改密码</button>
+        </form>
+        <p class="small text-muted mt-2 mb-0">修改成功后面板凭证强制双存（bcrypt + AES-GCM）。</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-12 col-lg-7">
+    <div class="card mb-3">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span>最近求片</span><a class="small" href="/me/requests">查看全部</a>
+      </div>
+      <div class="card-body p-0">
+        <div class="table-responsive">
+          <table class="table table-sm mb-0 align-middle">
+            <thead><tr><th>影片</th><th>状态</th><th>管理员回复</th><th>提交时间</th></tr></thead>
+            <tbody>
+              {{range .RecentRequests}}
+              <tr>
+                <td>
+                  <div class="d-flex gap-2 align-items-center">
+                    {{$p := posterURL .PosterPath}}
+                    {{if $p}}<img src="{{$p}}" alt="" class="poster-thumb" loading="lazy">{{end}}
+                    <span class="text-break">{{.Title}} {{if .Year}}<span class="text-muted">({{.Year}})</span>{{end}}</span>
+                  </div>
+                </td>
+                <td><span class="badge bg-{{reqStatusClass .Status}}">{{reqStatusText .Status}}</span></td>
+                <td class="small note-clamp">{{.AdminNote}}</td>
+                <td class="small">{{fmtTime .CreatedAt}}</td>
+              </tr>
+              {{else}}
+              <tr><td colspan="4" class="text-muted">还没有求片记录</td></tr>
+              {{end}}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">续费 / 兑换记录</div>
+      <div class="card-body p-0">
+        <div class="table-responsive">
+          <table class="table table-sm mb-0 align-middle">
+            <thead><tr><th>时间</th><th>类型</th><th>天数</th><th>新到期</th><th>备注</th></tr></thead>
+            <tbody>
+              {{range .Renewals}}
+              <tr>
+                <td class="small">{{fmtTime .CreatedAt}}</td>
+                <td class="small">{{renewKindText .Kind}}</td>
+                <td>{{if .PackageDays}}+{{.PackageDays}}{{else}}—{{end}}</td>
+                <td class="small">{{fmtTimePtr .NewExpireAt}}</td>
+                <td class="small note-clamp">{{.Note}}</td>
+              </tr>
+              {{else}}
+              <tr><td colspan="5" class="text-muted">暂无记录</td></tr>
+              {{end}}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{{end}}

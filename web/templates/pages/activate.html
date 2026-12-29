@@ -1,0 +1,31 @@
+{{define "content"}}
+<div class="row justify-content-center">
+  <div class="col-12 col-sm-10 col-md-8 col-lg-6 col-xl-5">
+    <div class="card shadow-sm">
+      <div class="card-body p-4">
+        <h1 class="h4 mb-3 text-center">卡密激活</h1>
+        <p class="small text-muted">输入卡密、自定义用户名与密码完成激活。激活成功后密码将安全双存（bcrypt 哈希 + AES-GCM 加密），并发放一次性新用户求片赠送额度。</p>
+        <div id="activate-msg"></div>
+        <form method="post" action="/activate" hx-post="/activate" hx-target="#activate-msg">
+          <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+          <div class="mb-3">
+            <label class="form-label" for="act-code">兑换卡密</label>
+            <input type="text" class="form-control font-monospace text-uppercase" id="act-code" name="code" maxlength="64" required placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off">
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="act-username">自定义用户名</label>
+            <input type="text" class="form-control" id="act-username" name="username" minlength="2" maxlength="32" required autocomplete="username">
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="act-password">自定义密码（6~72 位）</label>
+            <input type="password" class="form-control" id="act-password" name="password" minlength="6" maxlength="72" required autocomplete="new-password">
+          </div>
+          <button class="btn btn-primary w-100">激活</button>
+        </form>
+        <hr>
+        <p class="mb-0 small text-center">已有账号？<a href="/login">直接登录</a></p>
+      </div>
+    </div>
+  </div>
+</div>
+{{end}}

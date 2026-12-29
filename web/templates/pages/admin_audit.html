@@ -1,0 +1,44 @@
+{{define "content"}}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h3 mb-0">全局审计日志</h1>
+  <a class="btn btn-outline-secondary btn-sm" href="/admin/export/audit">导出审计 CSV</a>
+</div>
+<p class="small text-muted">审计日志只增不删，系统不提供任何删除入口。</p>
+
+<form class="row g-2 mb-3" method="get" action="/admin/audit">
+  <div class="col-12 col-md-4">
+    <input type="text" class="form-control form-control-sm" name="action" placeholder="按动作过滤，如 export_plain_decrypt" value="{{.Action}}" maxlength="40">
+  </div>
+  <div class="col-6 col-md-3">
+    <select name="actor_type" class="form-select form-select-sm">
+      <option value="">全部主体</option>
+      <option value="admin" {{if eq .ActorType "admin"}}selected{{end}}>管理员</option>
+      <option value="user" {{if eq .ActorType "user"}}selected{{end}}>用户</option>
+      <option value="system" {{if eq .ActorType "system"}}selected{{end}}>系统</option>
+      <option value="anonymous" {{if eq .ActorType "anonymous"}}selected{{end}}>匿名</option>
+    </select>
+  </div>
+  <div class="col-6 col-md-2"><button class="btn btn-sm btn-primary w-100">筛选</button></div>
+</form>
+
+<div class="table-responsive">
+  <table class="table table-sm table-hover align-middle">
+    <thead><tr><th>时间</th><th>主体</th><th>动作</th><th>对象</th><th>详情</th><th>IP</th></tr></thead>
+    <tbody>
+      {{range .Logs}}
+      <tr>
+        <td class="small text-nowrap">{{fmtTime .CreatedAt}}</td>
+        <td class="small">{{.ActorName}}<div class="text-muted">{{.ActorType}}</div></td>
+        <td><code class="small">{{.Action}}</code></td>
+        <td class="small text-break">{{.TargetType}} {{.TargetID}}</td>
+        <td class="small detail-clamp">{{.Detail}}</td>
+        <td class="small">{{.IP}}</td>
+      </tr>
+      {{else}}
+      <tr><td colspan="6" class="text-muted">暂无日志</td></tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+{{template "pagination" .PageInfo}}
+{{end}}

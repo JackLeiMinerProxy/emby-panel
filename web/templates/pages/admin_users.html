@@ -1,0 +1,164 @@
+{{define "content"}}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h3 mb-0">用户管理</h1>
+  <div class="d-flex gap-2 flex-wrap">
+    <a class="btn btn-outline-secondary btn-sm" href="/admin/sync">同步差异</a>
+    <a class="btn btn-outline-secondary btn-sm" href="/admin/import">迁移导入</a>
+    <button class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#exportModal">导出 CSV</button>
+    <a class="btn btn-outline-secondary btn-sm" href="/admin/export/renewals">导出续费台账</a>
+  </div>
+</div>
+
+<form class="row g-2 mb-3" method="get" action="/admin/users">
+  <div class="col-12 col-md-4">
+    <input type="text" class="form-control form-control-sm" name="q" placeholder="用户名 / Emby ID" value="{{.Filter.Query}}" maxlength="64">
+  </div>
+  <div class="col-6 col-md-3">
+    <select name="status" class="form-select form-select-sm">
+      <option value="">全部状态</option>
+      <option value="active" {{if eq .Filter.Status "active"}}selected{{end}}>正常</option>
+      <option value="disabled" {{if eq .Filter.Status "disabled"}}selected{{end}}>禁用</option>
+      <option value="archived" {{if eq .Filter.Status "archived"}}selected{{end}}>归档</option>
+    </select>
+  </div>
+  <div class="col-6 col-md-3">
+    <select name="whitelist" class="form-select form-select-sm">
+      <option value="">全部用户</option>
+      <option value="1" {{if eq .Filter.Whitelist "1"}}selected{{end}}>仅白名单</option>
+      <option value="0" {{if eq .Filter.Whitelist "0"}}selected{{end}}>仅非白名单</option>
+    </select>
+  </div>
+  <div class="col-12 col-md-2"><button class="btn btn-sm btn-primary w-100">筛选</button></div>
+</form>
+
+<div id="batch-msg"></div>
+
+<form id="users-batch-form" method="post" action="/admin/users/batch">
+  <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+  <div class="card mb-2">
+    <div class="card-body py-2">
+      <div class="row g-2 align-items-end">
+        <div class="col-6 col-md-3">
+          <label class="form-label small mb-1">批量操作</label>
+          <select name="action" class="form-select form-select-sm">
+            <option value="add_days">批量加时长</option>
+            <option value="disable">批量禁用（同步 Emby）</option>
+            <option value="note">批量备注</option>
+            <option value="whitelist_on">批量设为白名单</option>
+            <option value="whitelist_off">批量取消白名单</option>
+            <option value="max_stream">批量并发配额（同步 Emby）</option>
+            <option value="quota">批量自定义月度额度</option>
+          </select>
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label small mb-1">天数（加时长）</label>
+          <input type="number" class="form-control form-control-sm" name="days" min="1" max="36500" placeholder="30">
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label small mb-1">并发（0=不限）</label>
+          <input type="number" class="form-control form-control-sm" name="max_stream" min="0" max="100" placeholder="2">
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label small mb-1">额度（留空=跟随全局）</label>
+          <input type="number" class="form-control form-control-sm" name="quota" min="0" placeholder="3">
+        </div>
+        <div class="col-12 col-md-3">
+          <label class="form-label small mb-1">备注 / 封禁备注</label>
+          <input type="text" class="form-control form-control-sm" name="note" maxlength="500">
+        </div>
+      </div>
+      <button type="button" class="btn btn-sm btn-warning mt-2"
+              hx-post="/admin/users/batch" hx-include="#users-batch-form" hx-target="#batch-msg"
+              hx-confirm="确认对勾选用户执行批量操作？">执行批量操作</button>
+      <span class="small text-muted ms-2">白名单不豁免求片额度；剩余天数小于阈值 {{.Threshold}} 天的行高亮预警。</span>
+    </div>
+  </div>
+
+  <div class="table-responsive">
+    <table class="table table-hover align-middle users-table">
+      <thead>
+        <tr>
+          <th style="width:2rem"><input type="checkbox" data-check-all="users" aria-label="全选"></th>
+          <th>用户</th><th>状态</th><th>到期时间</th><th>剩余天数</th>
+          <th>并发</th><th>月度额度</th><th>当月已用</th><th>赠送余额</th><th>备注</th><th>操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Users}}
+        <tr class="{{if .IsWhitelist}}whitelist-row{{else if and (gt $.Threshold 0) (lt .RemainingDays $.Threshold)}}row-expiring{{end}}">
+          <td><input type="checkbox" name="ids" value="{{.ID}}" data-check-group="users"></td>
+          <td>
+            <div class="d-flex align-items-center gap-2">
+              {{if .AvatarURL}}<img src="{{.AvatarURL}}" alt="" class="avatar-sm" loading="lazy">{{end}}
+              <div class="min-w-0">
+                <div class="text-break">{{.Username}}
+                  {{if .IsWhitelist}}<span class="badge bg-success">白名单</span>{{end}}
+                  {{if .IsAdminEmby}}<span class="badge bg-dark">Emby 管理</span>{{end}}
+                </div>
+                <div class="small text-muted text-break">{{.EmbyUserID}}</div>
+              </div>
+            </div>
+          </td>
+          <td><span class="badge {{if eq .Status "active"}}bg-success{{else if eq .Status "disabled"}}bg-danger{{else}}bg-secondary{{end}}">{{userStatusText .Status}}</span></td>
+          <td class="small">{{fmtTimePtr .ExpireAt}}</td>
+          <td>
+            {{if .IsWhitelist}}<span class="badge bg-success">永不过期</span>
+            {{else if .ExpireAt}}{{.RemainingDays}} 天
+            {{else}}<span class="text-muted">未设置</span>{{end}}
+          </td>
+          <td>{{if .MaxStream}}{{.MaxStream}}{{else}}不限{{end}}</td>
+          <td>{{.EffectiveQuota}}{{if .MonthlyRequestQuota}} <span class="badge bg-info text-dark">自定义</span>{{end}}</td>
+          <td>{{.MonthlyRequestUsed}}</td>
+          <td>{{.GiftBalance}}</td>
+          <td class="small note-clamp">{{.Note}}</td>
+          <td><a class="btn btn-sm btn-outline-primary" href="/admin/users/{{.ID}}">详情</a></td>
+        </tr>
+        {{else}}
+        <tr><td colspan="11" class="text-muted">暂无用户。可通过「同步差异」合并 Emby 用户，或「迁移导入」批量入库。</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</form>
+
+{{template "pagination" .PageInfo}}
+
+<!-- 导出弹窗：双高危开关 + 红色二次确认 -->
+<div class="modal fade" id="exportModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <form id="export-users-form" method="post" action="/admin/export/users">
+        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+        <div class="modal-header">
+          <h5 class="modal-title">导出用户 CSV</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+        </div>
+        <div class="modal-body">
+          <p class="small text-muted">默认导出：emby_user_id、用户名、到期时间、白名单、并发配额、自定义月度额度、当月已用、备注、状态、剩余天数。UTF-8 带 BOM，Excel 可直接打开，文件名含日期。</p>
+          <div class="form-check mb-2">
+            <input class="form-check-input" type="checkbox" name="export_hash" value="1" id="exp-hash">
+            <label class="form-check-label" for="exp-hash">导出本地 bcrypt 密码哈希</label>
+          </div>
+          <div class="alert alert-warning py-2 small">开启后导出 <code>local_password_hash</code>，用于同 Emby 实例面板凭证迁移；哈希外泄仍存在离线撞库风险，操作将记入审计。</div>
+          <div class="form-check mb-2">
+            <input class="form-check-input" type="checkbox" name="export_plain" value="1" id="exp-plain">
+            <label class="form-check-label text-danger fw-bold" for="exp-plain">允许解密导出留存明文密码（高危）</label>
+          </div>
+          <div id="export-plain-confirm" class="d-none">
+            <div class="alert alert-danger py-2 small">
+              <strong>极高风险：</strong>将使用本机主密钥解密 <code>encrypted_password</code> 并输出明文密码。文件一旦外泄即等于账号泄露；密钥缺失或解密失败的单元格填写 [无法解密]。操作完整写入审计日志。
+            </div>
+            <label class="form-label small text-danger">请输入「确认解密导出」以继续：</label>
+            <input type="text" class="form-control form-control-sm border-danger" name="confirm_text" placeholder="确认解密导出" autocomplete="off">
+            <div id="export-confirm-warn" class="text-danger small mt-1 d-none">二次确认文本不正确，已阻止导出。</div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+          <button type="submit" class="btn btn-danger">导出 CSV</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{{end}}

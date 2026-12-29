@@ -1,0 +1,115 @@
+{{define "content"}}
+<h1 class="h3 mb-3">系统设置</h1>
+
+<div class="alert alert-info py-2 small">
+  密钥类配置（Emby API Key、TMDB API Key、PG 凭证、面板主密钥）一律优先从环境变量读取，严禁硬编码；
+  环境变量未提供时才使用本页保存的值。面板主密钥 <code>PANEL_MASTER_KEY</code> 永不入库、永不回显。
+  当前主密钥状态：<strong>{{.KeyStatus}}</strong>{{if .KeyGenerated}}（本次启动生成，请立即保存并配置环境变量）{{end}}
+</div>
+
+<div id="settings-msg"></div>
+
+<form method="post" action="/admin/settings/save" hx-post="/admin/settings/save" hx-target="#settings-msg">
+  <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+  <div class="row g-3">
+    <div class="col-12 col-lg-6">
+      <div class="card h-100">
+        <div class="card-header">对接配置</div>
+        <div class="card-body">
+          <div class="mb-3">
+            <label class="form-label">Emby 地址</label>
+            <input type="url" class="form-control" name="emby_url" placeholder="http://127.0.0.1:8096" value="{{.EmbyURL}}" maxlength="300">
+          </div>
+          <div class="mb-3">
+            <label class="form-label">Emby API Key {{if .EnvEmbyKey}}<span class="badge bg-success">环境变量已提供（优先生效）</span>{{else if .EmbyKeySet}}<span class="badge bg-secondary">已保存</span>{{else}}<span class="badge bg-warning text-dark">未配置</span>{{end}}</label>
+            <input type="password" class="form-control" name="emby_api_key" placeholder="留空=不修改" maxlength="200" autocomplete="new-password">
+          </div>
+          <div class="mb-3">
+            <label class="form-label">Emby 模板用户 ID（批量建用户复制其全部权限策略）</label>
+            <input type="text" class="form-control" name="emby_template_user_id" value="{{.TemplateID}}" maxlength="64">
+          </div>
+          <div class="mb-3">
+            <label class="form-label">TMDB API Key {{if .EnvTMDBKey}}<span class="badge bg-success">环境变量已提供（优先生效）</span>{{else if .TMDBKeySet}}<span class="badge bg-secondary">已保存</span>{{else}}<span class="badge bg-warning text-dark">未配置</span>{{end}}</label>
+            <input type="password" class="form-control" name="tmdb_api_key" placeholder="留空=不修改" maxlength="200" autocomplete="new-password">
+          </div>
+          <div class="mb-0">
+            <label class="form-label">求片状态变更 Webhook URL（预留对接 MoviePilot）</label>
+            <input type="url" class="form-control" name="webhook_url" value="{{.WebhookURL}}" maxlength="300" placeholder="https://...">
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-12 col-lg-6">
+      <div class="card h-100">
+        <div class="card-header">求片额度与时效（核心参数）</div>
+        <div class="card-body">
+          <div class="mb-3">
+            <label class="form-label">全局月度默认求片次数</label>
+            <input type="number" class="form-control" name="monthly_default_quota" min="0" value="{{.MonthlyQuota}}" required>
+            <div class="form-text">用户自定义额度 &gt; 0 时优先使用自定义值；留空跟随此默认。</div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">新用户一次性首次赠送求片次数</label>
+            <input type="number" class="form-control" name="first_gift_quota" min="0" value="{{.FirstGift}}" required>
+            <div class="form-text">只在首次进面板时发放一次；每月重置不会重复发放。</div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">求片时效拦截阈值（天，0=关闭）</label>
+            <input type="number" class="form-control" name="expiry_threshold_days" min="0" value="{{.Threshold}}" required>
+            <div class="form-text">非白名单用户剩余天数 &lt; 阈值时拦截求片；白名单不受此限制，但仍受额度限制。</div>
+          </div>
+          <div class="row g-2">
+            <div class="col-6">
+              <label class="form-label">到期检测周期（分钟）</label>
+              <input type="number" class="form-control" name="expire_check_interval_minutes" min="1" value="{{.Interval}}" required>
+            </div>
+            <div class="col-6">
+              <label class="form-label">接口限流（次/分钟）</label>
+              <input type="number" class="form-control" name="rate_limit_per_minute" min="1" value="{{.RateLimit}}" required>
+            </div>
+            <div class="col-6">
+              <label class="form-label">会话有效期（小时）</label>
+              <input type="number" class="form-control" name="session_ttl_hours" min="1" value="{{.SessionTTL}}" required>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-12">
+      <div class="card">
+        <div class="card-header">CSV 字段映射（JSON，可选）</div>
+        <div class="card-body">
+          <textarea class="form-control font-monospace" name="csv_field_map" rows="3" maxlength="2000" placeholder='例如 {"emby_user_id":"用户ID","expire_at":"到期"}'>{{.CSVMap}}</textarea>
+          <div class="form-text">键=标准字段名，值=外部 CSV 的实际表头别名；CSV 已使用标准列名时无需映射。</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <button class="btn btn-primary mt-3">保存系统配置</button>
+</form>
+
+<div class="card mt-4">
+  <div class="card-header">修改管理员密码（当前登录管理员）</div>
+  <div class="card-body">
+    <div id="adminpw-msg"></div>
+    <form hx-post="/admin/settings/password" hx-target="#adminpw-msg" class="row g-2">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <div class="col-12 col-md-4">
+        <label class="form-label">原密码</label>
+        <input type="password" class="form-control" name="old_password" required maxlength="72" autocomplete="current-password">
+      </div>
+      <div class="col-12 col-md-4">
+        <label class="form-label">新密码</label>
+        <input type="password" class="form-control" name="new_password" required minlength="6" maxlength="72" autocomplete="new-password">
+        <div class="form-text">至少 6 位，最长 72 字节。</div>
+      </div>
+      <div class="col-12 col-md-4 d-flex align-items-end">
+        <button class="btn btn-outline-primary w-100 mb-3">修改密码</button>
+      </div>
+    </form>
+    <div class="form-text">管理员密码仅保存 bcrypt 单向哈希。初始随机密码只在启动日志一次性打印，首次登录后请立即修改。</div>
+  </div>
+</div>
+{{end}}

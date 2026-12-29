@@ -1,0 +1,29 @@
+{{define "nav_admin"}}
+<nav class="navbar navbar-expand-lg navbar-dark bg-dark mb-4">
+  <div class="container-fluid px-3">
+    <a class="navbar-brand" href="/admin">Emby 管理后台</a>
+    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#adminNav" aria-label="切换导航">
+      <span class="navbar-toggler-icon"></span>
+    </button>
+    <div class="collapse navbar-collapse" id="adminNav">
+      <ul class="navbar-nav me-auto">
+        <li class="nav-item"><a class="nav-link" href="/admin">仪表盘</a></li>
+        <li class="nav-item"><a class="nav-link" href="/admin/users">用户管理</a></li>
+        <li class="nav-item"><a class="nav-link" href="/admin/sync">同步差异</a></li>
+        <li class="nav-item"><a class="nav-link" href="/admin/import">迁移导入</a></li>
+        <li class="nav-item"><a class="nav-link" href="/admin/cards">卡密管理</a></li>
+        <li class="nav-item"><a class="nav-link" href="/admin/requests">求片管理</a></li>
+        <li class="nav-item"><a class="nav-link" href="/admin/announcements">公告配置</a></li>
+        <li class="nav-item"><a class="nav-link" href="/admin/settings">系统设置</a></li>
+        <li class="nav-item"><a class="nav-link" href="/admin/audit">审计日志</a></li>
+      </ul>
+      <span class="navbar-text me-3 small">{{.Sess.Username}}</span>
+      <form method="post" action="/logout" class="d-inline">
+        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+        <button class="btn btn-outline-light btn-sm" hx-post="/logout" hx-target="#nav-msg">退出</button>
+      </form>
+      <span id="nav-msg"></span>
+    </div>
+  </div>
+</nav>
+{{end}}

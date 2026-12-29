@@ -1,0 +1,45 @@
+{{define "content"}}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h3 mb-0">我的求片</h1>
+  <a class="btn btn-primary btn-sm" href="/me/request/new">提交求片</a>
+</div>
+
+<div class="alert alert-info py-2 small">
+  当月额度：{{.U.EffectiveQuota}}{{if .U.GiftBalance}} + 赠送 {{.U.GiftBalance}}{{end}} ·
+  已用 {{.U.MonthlyRequestUsed}} · 剩余 {{.U.RemainingQuota}}。
+  仅【已求片】状态可撤销，撤销后返还对应额度；下载中/已入库/已拒绝不可撤销、不返还。
+</div>
+
+<div id="req-msg"></div>
+
+<div class="row g-3">
+  {{range .Requests}}
+  <div class="col-12 col-md-6 col-xl-4">
+    <div class="card h-100">
+      <div class="card-body d-flex gap-3">
+        {{$p := posterURL .PosterPath}}
+        {{if $p}}<img src="{{$p}}" alt="" class="poster-card" loading="lazy">{{else}}<div class="poster-card bg-light d-flex align-items-center justify-content-center text-muted small">无图</div>{{end}}
+        <div class="flex-grow-1 min-w-0">
+          <div class="text-break"><strong>{{.Title}}</strong> {{if .Year}}<span class="text-muted">({{.Year}})</span>{{end}}</div>
+          <div class="small text-muted mb-1">{{mediaText .MediaType}} · TMDB {{.TmdbID}}</div>
+          <span class="badge bg-{{reqStatusClass .Status}}">{{reqStatusText .Status}}</span>
+          {{if .AdminNote}}<div class="small mt-2 note-clamp">管理员回复：{{.AdminNote}}</div>{{end}}
+          <div class="small text-muted mt-2">{{fmtTime .CreatedAt}}</div>
+          {{if eq .Status "requested"}}
+          <button class="btn btn-sm btn-outline-danger mt-2"
+                  hx-post="/me/requests/{{.ID}}/cancel"
+                  hx-vals='{"csrf_token":"{{$.CSRF}}"}'
+                  hx-target="#req-msg"
+                  hx-confirm="确认撤销该求片？撤销后返还对应额度。">撤销求片</button>
+          {{end}}
+        </div>
+      </div>
+    </div>
+  </div>
+  {{else}}
+  <div class="col-12"><p class="text-muted">暂无求片记录，去提交一个吧。</p></div>
+  {{end}}
+</div>
+
+{{template "pagination" .PageInfo}}
+{{end}}

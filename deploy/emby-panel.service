@@ -1,0 +1,39 @@
+# emby-panel systemd 服务单元
+# 安装：sudo cp deploy/emby-panel.service /etc/systemd/system/
+#       sudo systemctl daemon-reload && sudo systemctl enable --now emby-panel
+# 前置：创建专用系统用户 embypanel；二进制与 deploy/schema.sql 放在 /opt/emby-panel；
+#       环境变量文件 /etc/emby-panel/env（chmod 600，含数据库密码与主密钥）。
+
+[Unit]
+Description=Emby User Self-Service Panel (Go + PostgreSQL)
+Documentation=file:///opt/emby-panel/docs/部署文档.md
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=embypanel
+Group=embypanel
+WorkingDirectory=/opt/emby-panel
+EnvironmentFile=/etc/emby-panel/env
+ExecStart=/opt/emby-panel/emby-panel
+Restart=always
+RestartSec=3
+# 首次启动的一次性主密钥/初始管理员密码会进入 journal：
+#   journalctl -u emby-panel -n 100
+# 保存后请立即把 PANEL_MASTER_KEY 写入 /etc/emby-panel/env 并重启。
+
+# ---- 基础加固 ----
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+LimitNOFILE=65535
+
+# 日志走 journald（标准输出）
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=emby-panel
+
+[Install]
+WantedBy=multi-user.target

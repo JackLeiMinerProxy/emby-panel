@@ -1,0 +1,96 @@
+{{define "content"}}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h3 mb-0">卡密管理</h1>
+  <a class="btn btn-outline-secondary btn-sm" href="/admin/export/cards">导出全部卡密 CSV</a>
+</div>
+
+<div class="row g-3">
+  <div class="col-12 col-lg-4">
+    <div class="card">
+      <div class="card-header">批量生成卡密</div>
+      <div class="card-body">
+        <form method="post" action="/admin/cards/generate" hx-post="/admin/cards/generate" hx-target="#cards-gen-result">
+          <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+          <label class="form-label">预设套餐（单选）</label>
+          <div class="d-flex flex-wrap gap-2 mb-2">
+            {{range .Presets}}
+            <div class="form-check">
+              <input class="form-check-input preset-radio" type="radio" name="preset_days" id="preset-{{.}}" value="{{.}}" {{if eq . 30}}checked{{end}}>
+              <label class="form-check-label" for="preset-{{.}}">{{.}} 天</label>
+            </div>
+            {{end}}
+            <div class="form-check">
+              <input class="form-check-input preset-radio" type="radio" name="preset_days" id="preset-custom" value="">
+              <label class="form-check-label" for="preset-custom">自定义天数</label>
+            </div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="custom-days">自定义天数（正整数，与预设二选一）</label>
+            <input type="number" class="form-control" id="custom-days" name="custom_days" min="1" max="36500" placeholder="例如 60">
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="card-count">生成数量（1~500）</label>
+            <input type="number" class="form-control" id="card-count" name="count" min="1" max="500" value="10" required>
+          </div>
+          <button class="btn btn-primary w-100">生成卡密</button>
+        </form>
+        <div id="cards-gen-result" class="mt-3"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-12 col-lg-8">
+    <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+      <form class="d-flex gap-2" method="get" action="/admin/cards">
+        <select name="status" class="form-select form-select-sm w-auto">
+          <option value="">全部状态</option>
+          <option value="unused" {{if eq .Status "unused"}}selected{{end}}>未使用</option>
+          <option value="used" {{if eq .Status "used"}}selected{{end}}>已使用</option>
+          <option value="void" {{if eq .Status "void"}}selected{{end}}>已作废</option>
+        </select>
+        <button class="btn btn-sm btn-primary">筛选</button>
+      </form>
+    </div>
+
+    <div id="cards-msg"></div>
+
+    <form id="cards-form" method="post" action="/admin/cards/void">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <div class="d-flex gap-2 flex-wrap align-items-center mb-2">
+        <input type="text" class="form-control form-control-sm w-auto" name="reason" placeholder="作废原因" maxlength="200">
+        <button type="button" class="btn btn-sm btn-danger"
+                hx-post="/admin/cards/void" hx-include="#cards-form" hx-target="#cards-msg"
+                hx-confirm="确认作废勾选的未使用卡密？">作废所选</button>
+        <span class="small text-muted">仅未使用卡密可作废；一张卡密只能兑换一次（事务防并发）。</span>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle">
+          <thead>
+            <tr><th style="width:2rem"><input type="checkbox" data-check-all="cards" aria-label="全选"></th>
+              <th>卡密</th><th>绑定天数</th><th>状态</th><th>兑换用户</th><th>兑换时间</th><th>生成时间</th></tr>
+          </thead>
+          <tbody>
+            {{range .Cards}}
+            <tr>
+              <td><input type="checkbox" name="ids" value="{{.ID}}" data-check-group="cards"></td>
+              <td class="font-monospace small text-break">{{.Code}}</td>
+              <td>{{.ValidDays}}</td>
+              <td>
+                <span class="badge {{if eq .Status "unused"}}bg-success{{else if eq .Status "used"}}bg-primary{{else}}bg-secondary{{end}}">{{cardStatusText .Status}}</span>
+                {{if .VoidReason}}<div class="small text-muted">{{.VoidReason}}</div>{{end}}
+              </td>
+              <td class="small">{{if .UsedByUsername}}{{.UsedByUsername}}{{else}}—{{end}}</td>
+              <td class="small">{{fmtTimePtr .UsedAt}}</td>
+              <td class="small">{{fmtTime .CreatedAt}}</td>
+            </tr>
+            {{else}}
+            <tr><td colspan="7" class="text-muted">暂无卡密</td></tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+    </form>
+    {{template "pagination" .PageInfo}}
+  </div>
+</div>
+{{end}}

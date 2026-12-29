@@ -1,0 +1,21 @@
+{{define "content"}}
+<h1 class="h3 mb-3">提交求片</h1>
+
+<div class="alert alert-info py-2 small">
+  当月剩余求片额度：<strong>{{.U.RemainingQuota}}</strong>（额度 {{.U.EffectiveQuota}}{{if .U.GiftBalance}} + 赠送 {{.U.GiftBalance}}{{end}}，已用 {{.U.MonthlyRequestUsed}}）。
+  {{if .U.IsWhitelist}}您是白名单用户，不受时效拦截，但仍受额度限制。
+  {{else if and (gt .Threshold 0) (lt .U.RemainingDays .Threshold)}}<span class="text-danger">剩余 {{.U.RemainingDays}} 天，低于时效拦截阈值 {{.Threshold}} 天，提交将被拦截，请先续费。</span>
+  {{end}}
+  搜索由后端调用 TMDB 完成，选中条目即可提交，无需填写分辨率。
+</div>
+
+<div class="card mb-3">
+  <div class="card-body">
+    <label class="form-label" for="tmdb-q">影片 / 剧集名称</label>
+    <input type="search" class="form-control" id="tmdb-q" name="q" placeholder="输入名称开始搜索…" maxlength="200"
+           hx-get="/me/tmdb/search" hx-trigger="keyup changed delay:400ms, search" hx-target="#tmdb-results" autocomplete="off">
+  </div>
+</div>
+
+<div id="tmdb-results"></div>
+{{end}}

@@ -1,0 +1,9 @@
+{{define "content"}}
+<nav aria-label="breadcrumb">
+  <ol class="breadcrumb small">
+    <li class="breadcrumb-item"><a href="/admin/users">用户管理</a></li>
+    <li class="breadcrumb-item active">{{.U.Username}}</li>
+  </ol>
+</nav>
+{{template "user_detail_frag" .}}
+{{end}}

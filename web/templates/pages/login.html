@@ -1,0 +1,27 @@
+{{define "content"}}
+<div class="row justify-content-center">
+  <div class="col-12 col-sm-10 col-md-7 col-lg-5 col-xl-4">
+    <div class="card shadow-sm">
+      <div class="card-body p-4">
+        <h1 class="h4 mb-3 text-center">登录</h1>
+        <p class="small text-muted">优先校验面板本地密码；未设置本地密码的账号将使用 Emby 官方接口校验。</p>
+        <div id="login-msg"></div>
+        <form method="post" action="/login" hx-post="/login" hx-target="#login-msg">
+          <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+          <div class="mb-3">
+            <label class="form-label" for="login-username">用户名</label>
+            <input type="text" class="form-control" id="login-username" name="username" maxlength="64" required autocomplete="username" autofocus>
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="login-password">密码</label>
+            <input type="password" class="form-control" id="login-password" name="password" maxlength="72" required autocomplete="current-password">
+          </div>
+          <button class="btn btn-primary w-100">登录</button>
+        </form>
+        <hr>
+        <p class="mb-0 small text-center">还没有账号？<a href="/activate">使用卡密激活</a></p>
+      </div>
+    </div>
+  </div>
+</div>
+{{end}}

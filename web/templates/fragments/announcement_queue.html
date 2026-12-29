@@ -1,0 +1,26 @@
+{{define "announcement_queue"}}
+{{if .Pending}}
+<div id="announce-queue" data-csrf="{{.CSRF}}">
+  {{range .Pending}}
+  <div class="modal fade announce-modal" tabindex="-1" aria-hidden="true"
+       data-kind="{{.Kind}}" data-version="{{.Version}}"
+       data-mustread="{{if .MustRead}}1{{else}}0{{end}}">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title">{{.Title}}</h5>
+        </div>
+        <div class="modal-body">
+          <div class="announce-content">{{.Content}}</div>
+          {{if .MustRead}}<div class="small text-muted mt-2 announce-hint">请滚动阅读至底部后方可关闭</div>{{end}}
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-primary announce-close" {{if .MustRead}}disabled{{end}}>我已阅读，关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  {{end}}
+</div>
+{{end}}
+{{end}}

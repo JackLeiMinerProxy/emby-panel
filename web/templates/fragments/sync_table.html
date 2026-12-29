@@ -1,0 +1,41 @@
+{{define "sync_table"}}
+{{if .Msg}}<div class="alert alert-success py-2">{{.Msg}}</div>{{end}}
+<form id="sync-form" method="post" action="/admin/sync/handle">
+  <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+  <div class="d-flex gap-2 flex-wrap mb-2 align-items-center">
+    <select name="action" class="form-select form-select-sm w-auto">
+      <option value="merge">合并入库</option>
+      <option value="ignore">忽略</option>
+      <option value="archive">归档</option>
+    </select>
+    <button type="button" class="btn btn-sm btn-primary"
+            hx-post="/admin/sync/handle" hx-include="#sync-form" hx-target="#sync-area">处理所选条目</button>
+    <span class="text-muted small">新增用户合并入库时自动发放一次性首次赠送（只发一次）；同步绝不覆盖本地业务字段与密码。</span>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle">
+      <thead>
+        <tr>
+          <th style="width:2rem"><input type="checkbox" data-check-all="sync" aria-label="全选"></th>
+          <th>类型</th><th>Emby 用户</th><th>本地用户</th><th>说明</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Diffs}}
+        <tr>
+          <td><input type="checkbox" name="ids" value="{{.ID}}" data-check-group="sync"></td>
+          <td>
+            <span class="badge {{if eq .Kind "added"}}bg-success{{else if eq .Kind "removed"}}bg-danger{{else}}bg-warning text-dark{{end}}">{{diffKindText .Kind}}</span>
+          </td>
+          <td>{{.EmbyName}}<div class="small text-muted text-break">{{.EmbyUserID}}</div></td>
+          <td>{{if .LocalName}}{{.LocalName}}{{else}}—{{end}}</td>
+          <td class="small">{{.Changes}}</td>
+        </tr>
+        {{else}}
+        <tr><td colspan="5" class="text-muted">暂无未处理差异。</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</form>
+{{end}}

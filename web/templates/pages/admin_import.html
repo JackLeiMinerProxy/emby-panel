@@ -1,0 +1,81 @@
+{{define "content"}}
+<h1 class="h3 mb-3">迁移导入（CSV）</h1>
+
+<div class="row g-3">
+  <div class="col-12 col-lg-5">
+    <div class="card">
+      <div class="card-header">上传导入文件</div>
+      <div class="card-body">
+        <p class="small text-muted">
+          <a href="/admin/import/template">下载标准导入模板</a> ·
+          上限 5MB / 5000 行 · UTF-8（带 BOM 亦可）
+        </p>
+        <form id="import-form" method="post" action="/admin/import/preview"
+              hx-post="/admin/import/preview" hx-encoding="multipart/form-data" hx-target="#import-preview-area">
+          <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+          <div class="mb-3">
+            <label class="form-label" for="import-file">CSV 文件</label>
+            <input type="file" class="form-control" id="import-file" name="file" accept=".csv,text/csv" required>
+          </div>
+          <div class="form-check mb-3">
+            <input class="form-check-input" type="checkbox" name="sync_emby" value="1" id="import-sync">
+            <label class="form-check-label" for="import-sync">同步在 Emby 创建/更新用户（复制模板用户全部权限策略）</label>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">Emby 侧用户名已存在时的冲突策略</label>
+            <select name="conflict_policy" class="form-select">
+              <option value="skip">跳过</option>
+              <option value="overwrite_policy">覆盖 Policy</option>
+              <option value="reset_password">重置密码</option>
+            </select>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">部分行失败时</label>
+            <select name="fail_mode" class="form-select">
+              <option value="skip">跳过失败行并记录</option>
+              <option value="rollback">整体回滚</option>
+            </select>
+          </div>
+          <button class="btn btn-primary w-100">上传并预览校验</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="card mt-3">
+      <div class="card-header">密码字段说明</div>
+      <div class="card-body small">
+        <p><code>local_password_hash</code>：合法 bcrypt 哈希串，原样入库，用于<strong>同 Emby 实例</strong>面板凭证迁移；不操作 Emby，不填充 <code>encrypted_password</code>。</p>
+        <p><code>plain_password</code>：明文密码仅导入瞬时驻留内存，不裸存。读到该字段后端自动：① bcrypt 哈希存入 <code>local_password_hash</code>；② 本机主密钥 AES-GCM 加密存入 <code>encrypted_password</code>；③ 勾选同步时在 Emby 创建用户并填入该密码、复制模板权限策略。</p>
+        <p class="mb-0">导入新增用户首次进面板才发放一次性首次赠送额度（<code>is_first_gifted</code> 保证不重复发放）。</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-12 col-lg-7">
+    <div class="card">
+      <div class="card-header">字段说明</div>
+      <div class="card-body p-0">
+        <div class="table-responsive">
+          <table class="table table-sm mb-0">
+            <thead><tr><th>列名</th><th>必填</th><th>说明</th></tr></thead>
+            <tbody>
+              <tr><td><code>emby_user_id</code></td><td>是</td><td>Emby UserId（≤64 字符）；本地占位可用 local- 前缀</td></tr>
+              <tr><td><code>username</code></td><td>否</td><td>用户名（≤64 字符）</td></tr>
+              <tr><td><code>expire_at</code></td><td>否</td><td>2006-01-02 或 2006-01-02 15:04[:05] 或 RFC3339</td></tr>
+              <tr><td><code>is_whitelist</code></td><td>否</td><td>true/false/1/0</td></tr>
+              <tr><td><code>max_stream</code></td><td>否</td><td>0~100 整数，0=不限</td></tr>
+              <tr><td><code>monthly_request_quota</code></td><td>否</td><td>非负整数；留空=跟随全局默认</td></tr>
+              <tr><td><code>monthly_request_used</code></td><td>否</td><td>非负整数，当月已用求片数</td></tr>
+              <tr><td><code>note</code></td><td>否</td><td>备注</td></tr>
+              <tr><td><code>status</code></td><td>否</td><td>active/disabled/archived</td></tr>
+              <tr><td><code>local_password_hash</code></td><td>否</td><td>合法 bcrypt 哈希（$2a$/$2b$/$2y$ 格式校验）</td></tr>
+              <tr><td><code>plain_password</code></td><td>否</td><td>明文（6~72 位），强制双存，入库后立即清除内存</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div id="import-preview-area" class="mt-3"></div>
+  </div>
+</div>
+{{end}}

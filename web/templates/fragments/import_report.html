@@ -1,0 +1,22 @@
+{{define "import_report"}}
+<div class="alert alert-secondary py-2">导入完成（批次 #{{.BatchID}}），结果如下：</div>
+<div class="table-responsive import-preview-scroll">
+  <table class="table table-sm align-middle">
+    <thead><tr><th>行</th><th>用户名</th><th>结果</th><th>原因</th></tr></thead>
+    <tbody>
+      {{range .Results}}
+      <tr>
+        <td>{{.Line}}</td>
+        <td>{{.Username}}</td>
+        <td>
+          {{if eq .Status "success"}}<span class="badge bg-success">成功</span>
+          {{else if eq .Status "skipped"}}<span class="badge bg-secondary">跳过</span>
+          {{else}}<span class="badge bg-danger">失败</span>{{end}}
+        </td>
+        <td class="small">{{.Reason}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+{{end}}

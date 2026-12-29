@@ -1,0 +1,35 @@
+{{define "tmdb_results"}}
+<div id="tmdb-msg"></div>
+{{if .Items}}
+<form>
+  <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+  <div class="list-group">
+    {{range .Items}}
+    <div class="list-group-item d-flex gap-3 align-items-start">
+      {{if .PosterURL}}
+        <img src="{{.PosterURL}}" alt="" class="poster-thumb" loading="lazy">
+      {{else}}
+        <div class="poster-thumb bg-light d-flex align-items-center justify-content-center text-muted small">无图</div>
+      {{end}}
+      <div class="flex-grow-1 min-w-0">
+        <div>
+          <strong>{{.Title}}</strong>
+          {{if .Year}}<span class="text-muted">({{.Year}})</span>{{end}}
+          <span class="badge bg-secondary">{{mediaText .MediaType}}</span>
+          <span class="text-muted small">TMDB {{.ID}}</span>
+        </div>
+        <div class="small text-muted overview-clamp">{{.Overview}}</div>
+      </div>
+      <button type="button" class="btn btn-sm btn-primary flex-shrink-0"
+              hx-post="/me/requests"
+              hx-vals='{"tmdb_id":"{{.ID}}","media_type":"{{.MediaType}}"}'
+              hx-include="closest form" hx-target="#tmdb-msg">求片</button>
+    </div>
+    {{end}}
+  </div>
+</form>
+<p class="small text-muted mt-2">提交时后端按顺序校验时效阈值与当月额度；无需选择分辨率。</p>
+{{else}}
+<p class="text-muted">未找到结果，请更换关键词。</p>
+{{end}}
+{{end}}

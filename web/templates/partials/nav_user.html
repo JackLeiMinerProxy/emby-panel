@@ -1,0 +1,24 @@
+{{define "nav_user"}}
+<nav class="navbar navbar-expand-lg navbar-light bg-light border-bottom mb-4">
+  <div class="container">
+    <a class="navbar-brand" href="/me">Emby 用户面板</a>
+    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#userNav" aria-label="切换导航">
+      <span class="navbar-toggler-icon"></span>
+    </button>
+    <div class="collapse navbar-collapse" id="userNav">
+      <ul class="navbar-nav me-auto">
+        <li class="nav-item"><a class="nav-link" href="/me">我的主页</a></li>
+        <li class="nav-item"><a class="nav-link" href="/me/request/new">提交求片</a></li>
+        <li class="nav-item"><a class="nav-link" href="/me/requests">我的求片</a></li>
+        <li class="nav-item"><a class="nav-link" href="/me/announcements">公告</a></li>
+      </ul>
+      <span class="navbar-text me-3 small">{{.Sess.Username}}</span>
+      <form method="post" action="/logout" class="d-inline">
+        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+        <button class="btn btn-outline-secondary btn-sm" hx-post="/logout" hx-target="#nav-msg">退出</button>
+      </form>
+      <span id="nav-msg"></span>
+    </div>
+  </div>
+</nav>
+{{end}}

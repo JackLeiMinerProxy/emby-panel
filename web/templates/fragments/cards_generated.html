@@ -1,0 +1,9 @@
+{{define "cards_generated"}}
+<div class="alert alert-success py-2">已生成 {{len .Codes}} 张卡密（每张绑定 {{.Days}} 天，兑换以数据库 valid_days 为准）</div>
+<textarea class="form-control font-monospace" rows="6" readonly id="new-codes">{{range .Codes}}{{.}}
+{{end}}</textarea>
+<div class="mt-2 d-flex gap-2 flex-wrap">
+  <button type="button" class="btn btn-sm btn-outline-primary" data-copy-target="#new-codes">复制全部</button>
+  <a class="btn btn-sm btn-outline-secondary" href="/admin/export/cards/text?codes={{range $i, $c := .Codes}}{{if $i}},{{end}}{{$c}}{{end}}">下载 CSV</a>
+</div>
+{{end}}

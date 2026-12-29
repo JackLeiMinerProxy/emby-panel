@@ -1,0 +1,50 @@
+{{define "content"}}
+<h1 class="h3 mb-3">仪表盘</h1>
+
+{{if .KeyGenerated}}
+<div class="alert alert-danger">
+  <strong>主密钥为本次启动随机生成，仅一次性打印到服务标准输出日志！</strong>
+  请立即从日志中保存，并写入环境变量 <code>PANEL_MASTER_KEY</code> 后重启服务；否则下次重启将生成新密钥，存量加密密码无法解密。
+</div>
+{{end}}
+
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-4 col-lg-3"><div class="card text-center h-100"><div class="card-body"><div class="h3 mb-0">{{.TotalUsers}}</div><div class="text-muted small">总用户数</div></div></div></div>
+  <div class="col-6 col-md-4 col-lg-3"><div class="card text-center h-100"><div class="card-body"><div class="h3 mb-0 text-success">{{.Whitelist}}</div><div class="text-muted small">白名单数量</div></div></div></div>
+  <div class="col-6 col-md-4 col-lg-3"><div class="card text-center h-100"><div class="card-body"><div class="h3 mb-0 text-warning">{{.Expiring}}</div><div class="text-muted small">即将到期（阈值 {{.Threshold}} 天）</div></div></div></div>
+  <div class="col-6 col-md-4 col-lg-3"><div class="card text-center h-100"><div class="card-body"><div class="h3 mb-0 text-danger">{{.Disabled}}</div><div class="text-muted small">已禁用用户</div></div></div></div>
+  <div class="col-6 col-md-4 col-lg-3"><div class="card text-center h-100"><div class="card-body"><div class="h3 mb-0">{{.CardUnused}}</div><div class="text-muted small">未使用卡密</div></div></div></div>
+  <div class="col-6 col-md-4 col-lg-3"><div class="card text-center h-100"><div class="card-body"><div class="h3 mb-0">{{.MonthlyQuota}}</div><div class="text-muted small">全局月度求片额度</div></div></div></div>
+  <div class="col-6 col-md-4 col-lg-3"><div class="card text-center h-100"><div class="card-body"><div class="h3 mb-0">{{.FirstGift}}</div><div class="text-muted small">新用户一次性赠送</div></div></div></div>
+  <div class="col-6 col-md-4 col-lg-3"><div class="card text-center h-100"><div class="card-body"><div class="h3 mb-0">{{if .Threshold}}{{.Threshold}} 天{{else}}关闭{{end}}</div><div class="text-muted small">求片时效拦截阈值</div></div></div></div>
+</div>
+
+<div class="row g-3">
+  <div class="col-12 col-lg-6">
+    <div class="card h-100">
+      <div class="card-header">求片状态分布</div>
+      <div class="card-body">
+        <div class="d-flex flex-wrap gap-3">
+          <span class="badge bg-warning text-dark fs-6">已求片 {{index .ReqCounts "requested"}}</span>
+          <span class="badge bg-primary fs-6">下载中 {{index .ReqCounts "downloading"}}</span>
+          <span class="badge bg-success fs-6">已入库 {{index .ReqCounts "completed"}}</span>
+          <span class="badge bg-danger fs-6">已拒绝 {{index .ReqCounts "rejected"}}</span>
+        </div>
+        <a class="btn btn-sm btn-outline-primary mt-3" href="/admin/requests">前往求片管理</a>
+      </div>
+    </div>
+  </div>
+  <div class="col-12 col-lg-6">
+    <div class="card h-100">
+      <div class="card-header">系统概览</div>
+      <ul class="list-group list-group-flush">
+        <li class="list-group-item d-flex justify-content-between"><span>主密钥状态</span><strong>{{.KeyStatus}}</strong></li>
+        <li class="list-group-item d-flex justify-content-between"><span>Emby 模板用户 ID</span><span class="text-break">{{if .TemplateID}}{{.TemplateID}}{{else}}未配置{{end}}</span></li>
+        <li class="list-group-item d-flex justify-content-between"><span>Emby 对接</span><span>{{if .EmbyConfigured}}<span class="badge bg-success">已配置</span>{{else}}<span class="badge bg-secondary">未配置</span>{{end}}</span></li>
+        <li class="list-group-item d-flex justify-content-between"><span>TMDB 搜索</span><span>{{if .TMDBConfigured}}<span class="badge bg-success">已配置</span>{{else}}<span class="badge bg-secondary">未配置</span>{{end}}</span></li>
+        <li class="list-group-item d-flex justify-content-between"><span>最近同步</span><span>{{fmtTime .LastSync}}</span></li>
+      </ul>
+    </div>
+  </div>
+</div>
+{{end}}
