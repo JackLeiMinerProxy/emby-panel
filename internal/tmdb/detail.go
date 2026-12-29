@@ -35,7 +35,8 @@ func (c *Client) GetByID(ctx context.Context, mediaType string, id int) (*Item, 
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("请求 TMDB 失败: %w", err)
+		// H4：传输错误剥离含 api_key 的完整 URL，防止密钥泄露到前端/日志
+		return nil, fmt.Errorf("请求 TMDB 失败: %v", sanitizeTransportErr(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {

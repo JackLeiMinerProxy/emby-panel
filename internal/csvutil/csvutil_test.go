@@ -58,6 +58,12 @@ func TestSafeCell(t *testing.T) {
 		"-2+3":               "'-2+3",
 		"@SUM(A1)":           "'@SUM(A1)",
 		"a=b":                "a=b", // 非开头不处理
+		"\t=cmd":             "'\t=cmd",
+		"\r+1":               "'\r+1",
+		" =cmd":              "' =cmd",
+		"  -2":               "'  -2",
+		" \n@SUM(A1)":        "' \n@SUM(A1)",
+		"正常 内容":              "正常 内容",
 	}
 	for in, want := range cases {
 		if got := SafeCell(in); got != want {

@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -28,8 +29,32 @@ func New(baseURL, apiKey string) *Client {
 	return &Client{
 		baseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		apiKey:  strings.TrimSpace(apiKey),
-		hc:      &http.Client{Timeout: 20 * time.Second},
+		hc: &http.Client{
+			Timeout:       20 * time.Second,
+			CheckRedirect: sameHostRedirect, // L5：拒绝跨主机重定向，防 X-Emby-Token 外泄
+		},
 	}
+}
+
+// sameHostRedirect 仅允许同主机重定向且最多 5 次（L5）。
+func sameHostRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 {
+		return errors.New("重定向次数过多")
+	}
+	if len(via) > 0 && req.URL.Host != via[0].URL.Host {
+		return errors.New("拒绝跨主机重定向")
+	}
+	return nil
+}
+
+// sanitizeTransportErr 剥离 *url.Error 中的完整 URL，只保留操作类型与底层原因，
+// 避免地址/查询参数进入日志与前端（与 tmdb 包同款防护）。
+func sanitizeTransportErr(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return fmt.Errorf("%s: %v", ue.Op, ue.Err)
+	}
+	return err
 }
 
 // Configured 是否已配置地址与 API Key。
@@ -92,7 +117,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return fmt.Errorf("请求 Emby 失败: %w", err)
+		return fmt.Errorf("请求 Emby 失败: %v", sanitizeTransportErr(err))
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
@@ -191,7 +216,7 @@ func (c *Client) AuthenticateByName(ctx context.Context, username, password stri
 		`MediaBrowser Client="EmbyPanel", Device="Web", DeviceId="emby-self-panel", Version="1.0.0"`)
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("请求 Emby 认证失败: %w", err)
+		return nil, fmt.Errorf("请求 Emby 认证失败: %v", sanitizeTransportErr(err))
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))

@@ -84,6 +84,18 @@ func (s *Store) Destroy(token string) {
 	s.mu.Unlock()
 }
 
+// DestroyByUser 吊销指定用户的全部会话（M12：改密/禁用/归档后调用）。
+// exceptToken 为保留的会话（当前操作者自身），传空串则全部吊销。
+func (s *Store) DestroyByUser(role string, id int64, exceptToken string) {
+	s.mu.Lock()
+	for k, v := range s.m {
+		if v.Role == role && v.ID == id && k != exceptToken {
+			delete(s.m, k)
+		}
+	}
+	s.mu.Unlock()
+}
+
 // SetTTL 更新会话有效期（系统配置变更时调用，仅影响新会话）。
 func (s *Store) SetTTL(ttl time.Duration) {
 	s.mu.Lock()

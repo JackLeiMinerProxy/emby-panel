@@ -42,9 +42,12 @@ func (a *App) handleAdminDashboard(w http.ResponseWriter, r *http.Request) {
 	cardCounts, _ := a.Store.CountCardsByStatus(ctx)
 	lastSync, _ := a.Store.LastSyncRun(ctx)
 
-	keyStatus := "已初始化"
+	keyStatus := "已初始化（master.key 文件或环境变量）"
 	if a.Cfg.MasterKeyGenerated {
-		keyStatus = "本次启动生成（请立即保存并配置 PANEL_MASTER_KEY）"
+		keyStatus = "本次启动生成（已写入 master.key，请立即离线备份）"
+	}
+	if a.Cfg.MasterKeyLegacy {
+		keyStatus += "；旧版 26 位兼容模式，建议轮换为 48 位"
 	}
 	a.renderPage(w, r, "admin_dashboard", map[string]any{
 		"TotalUsers": total, "Whitelist": whitelist, "Expiring": expiring, "Disabled": disabled,
@@ -102,7 +105,8 @@ func buildUserViews(users []models.User, defaultQuota int) []userView {
 			eq = *u.MonthlyRequestQuota
 		}
 		u.EffectiveQuota = eq
-		out = append(out, userView{User: u, EffectiveQuota: eq})
+		// L9：模板只拿脱敏副本（清空密码哈希/密文），敏感字段不进渲染层
+		out = append(out, userView{User: u.SanitizedView(), EffectiveQuota: eq})
 	}
 	return out
 }

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -42,7 +43,7 @@ func (a *App) handleAdminCards(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.renderPage(w, r, "admin_cards", map[string]any{
-		"Cards": cards, "PageInfo": NewPageInfo(page, size, total, "/admin/cards?status="+status),
+		"Cards": cards, "PageInfo": NewPageInfo(page, size, total, "/admin/cards?status="+url.QueryEscape(status)),
 		"Status": status, "Presets": models.PresetPackages,
 	})
 }
@@ -79,16 +80,19 @@ func (a *App) handleCardGenerate(w http.ResponseWriter, r *http.Request) {
 		}
 		codes = append(codes, c)
 	}
+	// L1：生成与审计同事务提交，审计失败则卡密一并回滚
 	err := a.Store.InTx(ctx, func(tx pgx.Tx) error {
-		return store.CreateCardsTx(ctx, tx, codes, days, SessFrom(ctx).Username)
+		if e := store.CreateCardsTx(ctx, tx, codes, days, SessFrom(ctx).Username); e != nil {
+			return e
+		}
+		return store.AuditTx(ctx, tx, auditEvent(r, "card_generate", "card", fmt.Sprintf("%d张", count),
+			fmt.Sprintf("生成卡密 %d 张，绑定天数 %d（%s）", count, days, daySource(r))))
 	})
 	if err != nil {
 		logErr("cards.generate", err)
 		a.fail(w, r, http.StatusInternalServerError, "保存卡密失败（可能存在重复，请重试）")
 		return
 	}
-	a.Store.Audit(ctx, auditEvent(r, "card_generate", "card", fmt.Sprintf("%d张", count),
-		fmt.Sprintf("生成卡密 %d 张，绑定天数 %d（%s）", count, days, daySource(r))))
 	a.renderFrag(w, "cards_generated", map[string]any{"Codes": codes, "Days": days})
 }
 
@@ -107,13 +111,23 @@ func (a *App) handleCardVoid(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, http.StatusBadRequest, "请先选择卡密")
 		return
 	}
-	n, err := a.Store.VoidCards(r.Context(), ids, reason)
+	ctx := r.Context()
+	var n int
+	// L1：作废与审计同事务提交，审计失败则作废一并回滚
+	err := a.Store.InTx(ctx, func(tx pgx.Tx) error {
+		var e error
+		n, e = store.VoidCardsTx(ctx, tx, ids, reason)
+		if e != nil {
+			return e
+		}
+		return store.AuditTx(ctx, tx, auditEvent(r, "card_void", "card", fmt.Sprintf("%d张", n),
+			fmt.Sprintf("作废卡密 %d 张（请求 %d），原因：%s", n, len(ids), reason)))
+	})
 	if err != nil {
+		logErr("cards.void", err)
 		a.fail(w, r, http.StatusInternalServerError, "作废失败")
 		return
 	}
-	a.Store.Audit(r.Context(), auditEvent(r, "card_void", "card", fmt.Sprintf("%d张", n),
-		fmt.Sprintf("作废卡密 %d 张（请求 %d），原因：%s", n, len(ids), reason)))
 	w.Header().Set("HX-Refresh", "true")
 	a.okFrag(w, fmt.Sprintf("已作废 %d 张未使用卡密", n))
 }

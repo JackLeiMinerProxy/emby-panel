@@ -1,6 +1,14 @@
 # Emby 用户自助管理面板（emby-panel）
 
-独立的 Emby 用户自助管理面板：Go 标准库 `html/template` + htmx + Bootstrap 5（CDN），**不前后端分离**，单二进制内嵌全部模板与静态资源；PostgreSQL 存储；对接 **Emby 4.9.4.1**；面向 **Ubuntu** 部署。
+独立的 Emby 用户自助管理面板：Go 标准库 `html/template` + htmx + Bootstrap 5（CDN），**不前后端分离**，单二进制内嵌全部模板、静态资源与建表 SQL；**内嵌 PostgreSQL，零配置一键启动**；对接 **Emby 4.9.4.1**；面向 **Ubuntu** 部署（Windows/macOS 亦可运行）。
+
+## 零配置启动（核心特性）
+
+- **不需要安装 PostgreSQL**：程序用 [embedded-postgres](https://github.com/fergusstrange/embedded-postgres) 在进程内拉起 PostgreSQL 16，数据落在 `$DATA_DIR/pg`。
+- **不需要任何必填环境变量**：空目录直接运行二进制即可监听 `0.0.0.0:4444`。
+- **主密钥自动生成**：48 位 `A-Za-z0-9`（crypto/rand 均匀采样），写入 `$DATA_DIR/master.key`（权限 600），首次启动在 stdout 单独一行打印一次 `PANEL_MASTER_KEY=<48位>`，重启不再打印。
+- **浏览器引导初始化**：管理员表为空时所有请求重定向 `/setup`，网页创建首位管理员（bcrypt 存储）；创建后 `/setup` 永久 404。
+- **全部业务参数后台配置**：Emby 地址/API Key、模板用户 ID、TMDB Key、Webhook、额度、阈值、周期、限流、会话时长、CSV 字段映射全部存数据库，在「系统配置」页编辑保存。
 
 ## 功能总览
 
@@ -12,13 +20,13 @@
 - 卡密：预设 30/90/180/365 天 + 自定义正整数天数，批量生成、复制/文本/CSV 导出、单条或批量作废；一张卡密只能兑换一次（事务 + 行锁）
 - 求片管理：TMDB 搜索选条目（无分辨率选项）、状态流 已求片→下载中→已入库/已拒绝、管理员备注、重复求片拦截、状态变更 Webhook（预留 MoviePilot）
 - 公告：站外/站内两条独立公告，独立启用与强制阅读开关，内容变更自动递增版本号重置全员阅读记录
-- 全局审计：覆盖登录、激活、兑换、续费、配额/白名单/额度变更、密码操作、导入导出、解密导出、同步、公告、卡密、定时任务等，**只增不删**
+- 全局审计：覆盖登录、激活、兑换、续费、配额/白名单/额度变更、密码操作、导入导出、解密导出、同步、公告、卡密、定时任务、主密钥生成、首位管理员创建等，**只增不删**
 - 系统配置：Emby 地址/API Key、TMDB Key、模板用户 ID、Webhook、月度默认额度、首次赠送、时效拦截阈值、检测周期、限流、会话时长、CSV 字段映射；管理员自身改密
 
 **普通用户自助**
 - 登录：优先本地 bcrypt；无本地密码走 Emby `AuthenticateByName` 兜底；只比对哈希，不读取密文
-- 卡密激活（自定义用户名/密码，强制双存 bcrypt + AES-GCM）、自助兑换续费（叠加不覆盖；白名单只记日志）
-- 自助改密（本地/Emby 两种模式，校验原密码，强制双存）
+- 卡密激活（自定义用户名/密码，强制双存 bcrypt + AES-GCM）、自助兑换续费（叠加不覆盖；白名单只记日志；到期禁用用户续费后自动恢复）
+- 自助改密（本地/Emby 两种模式，校验原密码，强制双存；改密后吊销其他会话）
 - 求片：TMDB 搜索选条目提交；后端强制校验时效阈值 → 额度；仅「已求片」可撤销并返还额度
 - 我的求片（海报/状态/管理员回复）、本人信息（剩余天数或白名单·永不过期、额度用量、续费台账）、公告查看与强制阅读弹窗
 
@@ -30,103 +38,115 @@
 | 首次赠送 | 仅首次进面板发放一次（`is_first_gifted` 标记），月度重置不重复发放 |
 | 时效拦截 | 非白名单且剩余天数 < 阈值（阈值>0）→ 拦截「账户即将到期，无法求片，请先续费」 |
 | 白名单 | 免到期禁用、免时效拦截；**不豁免求片额度**；兑换只记日志不改配置 |
-| 月度重置 | 每月 1 号清零全部用户当月已用计数（幂等标记，停机跨月自动补做） |
+| 月度重置 | 每月清零全部用户当月已用计数（幂等标记，停机跨月自动补做） |
 | 撤销返还 | 仅「已求片」状态可撤销并返还额度；下载中/已入库/已拒绝不可撤销 |
 | 续费叠加 | 新到期 = max(当前时间, 旧到期) + 天数，不覆盖 |
 | 兑换时长 | 一律以数据库 `valid_days` 为准，不信任前端 |
+| 到期禁用 | `disabled_reason=expired` 的用户可「恢复模式」登录（仅兑换续费），续费后自动恢复 active 并同步 Emby |
+
+## 快速开始
+
+```bash
+# 1. 获取二进制（Ubuntu 服务器建议非 root 专用账户运行）
+make linux                 # 开发机交叉编译，产出 bin/emby-panel
+# 或直接下载发行版二进制
+
+# 2. 空目录一键启动（无需安装 PostgreSQL、无需任何环境变量）
+mkdir emby-panel && cd emby-panel
+/path/to/emby-panel
+# 首次启动 stdout 单独一行打印（立即完整复制保存！）：
+#   PANEL_MASTER_KEY=<48位 A-Za-z0-9>
+#   请完整复制本行并保存，重启后不再打印
+# 密钥同时写入 ./data/master.key（权限 600），重启自动读取，不再打印。
+
+# 3. 浏览器访问 http://服务器IP:4444
+#    自动跳转 /setup → 创建首位管理员 → 跳转登录页
+#    创建成功后 /setup 永久返回 404
+
+# 4. 登录后进入「系统配置」页，填写并保存：
+#    Emby 地址 / Emby API Key / 模板用户 ID / TMDB API Key / Webhook 等
+#    全部存数据库，刷新/重启后仍生效。
+```
+
+> **Linux 禁止 root 运行**：内嵌 PostgreSQL 的 initdb/postgres 拒绝 root，程序启动时前置检测并给出清晰指引。请创建专用用户（见 `docs/部署文档.md`）。
+>
+> **首次启动需联网**下载 PostgreSQL 二进制（缓存到 `./data/pg-bin`，之后离线可用）；离线服务器可预置二进制或设置 `PG_BINARY_REPOSITORY_URL` 镜像，见部署文档。
+>
+> 默认 HTTP 即可用，不强制 HTTPS。公网部署建议自行加 TLS 反代并设 `SECURE_COOKIE=true`（可选，见部署文档）。
+
+## 数据目录（默认 `./data`，可用 `DATA_DIR` 指定）
+
+| 路径 | 内容 |
+|---|---|
+| `data/pg/` | 内嵌 PostgreSQL 数据目录（全部业务数据） |
+| `data/pg-bin/` | PostgreSQL 二进制缓存（首次启动下载，可离线预置） |
+| `data/pg-runtime/` | PG 运行时目录（每次启动重建，勿手动改） |
+| `data/master.key` | 48 位主密钥（权限 600，**离线备份，丢失则存量密文不可解密**） |
+| `data/pgpass` | 内嵌库随机密码（权限 600，程序内部管理，日志不打印） |
+| `data/pg-embedded.log` | 内嵌 PG 自身日志（与面板 stdout 分离） |
+
+备份 = 停进程后复制整个 `data/` 目录；`master.key` 另行离线备份。
+
+## 环境变量（全部可选）
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `LISTEN_ADDR` | `0.0.0.0:4444` | 监听地址 |
+| `DATA_DIR` | `./data` | 数据目录（数据库、主密钥、PG 二进制缓存） |
+| `PANEL_MASTER_KEY` | 缺失时读 `master.key`，再缺失则自动生成 | 48 位 `A-Za-z0-9`；兼容旧版 26 位纯字母密钥（警告提示升级） |
+| `EMBY_URL` / `EMBY_API_KEY` / `EMBY_TEMPLATE_USER_ID` | 空 | **可选覆盖**：非空时优先于数据库配置 |
+| `TMDB_API_KEY` / `WEBHOOK_URL` | 空 | 可选覆盖，同上 |
+| `SECURE_COOKIE` | `false` | HTTPS 部署设 `true`（同时自动附加 HSTS 头） |
+| `SCHEMA_FILE` | 空（用内嵌 SQL） | 可选：指定外部建表脚本路径 |
+| `PGHOST` 等 PG* | 空 | **可选调试**：显式设置 `PGHOST` 即切换外部 PostgreSQL 模式，不再启动内嵌库 |
+| `PG_MAX_CONNS` / `PG_MIN_CONNS` | `10` / `2` | 连接池上下限 |
+| `PG_BINARY_REPOSITORY_URL` | Maven Central | 内嵌 PG 二进制下载镜像（可选） |
+
+**优先级约定**：环境变量 > 数据库系统配置（后台页面保存值）。密钥类（主密钥）只认环境变量或 `master.key` 文件，**永不入库**；内嵌库连接参数由程序内部生成管理。旧版 `BOOTSTRAP_ADMIN_*` 已废除——首位管理员一律通过 `/setup` 网页创建。
 
 ## 目录结构
 
 ```
 emby-panel/
-├── cmd/emby-panel/main.go        # 入口：配置加载、主密钥一次性打印、初始化、优雅关闭
+├── cmd/emby-panel/main.go        # 入口：零配置加载、主密钥一次性打印、内嵌 PG、/setup 引导、优雅关闭
 ├── internal/
-│   ├── config/                   # 环境变量配置（密钥不入库）
+│   ├── config/                   # 环境变量（全部可选）+ 主密钥加载/生成（master.key）
 │   ├── crypto/                   # bcrypt(cost12) + AES-256-GCM（密钥=SHA-256(主密钥)）
 │   ├── csvutil/                  # CSV BOM 读写、公式注入防护、表头映射
+│   ├── db/                       # 内嵌 PostgreSQL 生命周期（embedded-postgres）
 │   ├── emby/                     # Emby 4.9.4.1 API 客户端（Policy/密码/禁用/头像/认证）
 │   ├── models/                   # 数据模型与业务常量
-│   ├── server/                   # HTTP 层：路由、鉴权/CSRF/限流/安全头中间件、
-│   │                             #   全部管理员与用户处理器、定时调度器
-│   ├── session/                  # 内存会话（Token/CSRF/过期清理）
+│   ├── server/                   # HTTP 层：路由、鉴权/CSRF/限流/安全头/setup 门禁中间件、
+│   │                             #   全部管理员与用户处理器、定时调度器、登录失败锁定
+│   ├── session/                  # 内存会话（Token/CSRF/过期清理/按用户吊销）
 │   ├── store/                    # PostgreSQL 数据层（pgxpool、事务、行锁）
-│   ├── tmdb/                     # TMDB 搜索与条目复核
+│   ├── tmdb/                     # TMDB 搜索与条目复核（错误脱敏、同主机重定向限制）
 │   └── webhook/                  # 求片状态变更 Webhook（异步）
 ├── web/
 │   ├── embed.go                  # go:embed 模板与静态资源
 │   ├── templates/
-│   │   ├── layout.html           # 基础布局（Bootstrap5/htmx CDN）
-│   │   ├── pages/                # 15 个页面模板
+│   │   ├── layout.html           # 基础布局（Bootstrap5/htmx CDN + SRI）
+│   │   ├── pages/                # 16 个页面模板（含 setup.html）
 │   │   ├── partials/             # 导航、分页
 │   │   └── fragments/            # htmx 局部刷新片段
 │   └── static/                   # app.css / app.js（公告强制阅读滚动监听等）
 ├── deploy/
-│   ├── schema.sql                # 12 张表 + 索引 + 种子配置（幂等）
-│   ├── emby-panel.service        # systemd 单元
-│   └── env.example               # 环境变量样例
+│   ├── schema.sql                # 12 张表 + 索引 + CHECK 约束 + 种子配置（幂等）
+│   ├── embed.go                  # go:embed schema.sql（空目录运行无需外部文件）
+│   ├── migrations/               # 存量外部库升级脚本（001_security_fixes.sql）
+│   ├── emby-panel.service        # systemd 单元（可选示例，非 root）
+│   └── env.example               # 环境变量样例（全部可选）
 ├── docs/                         # 部署/定时任务/迁移/公告/卡密/安全自检/CSV 说明
 ├── examples/                     # CSV 导入模板与导出示例
 ├── go.mod
 └── Makefile
 ```
 
-## 快速开始（Ubuntu）
-
-```bash
-# 1. 安装 PostgreSQL 并建库建用户（详见 docs/部署文档.md）
-sudo apt install -y postgresql
-sudo -u postgres psql -c "CREATE ROLE embypanel LOGIN PASSWORD '强密码';"
-sudo -u postgres psql -c "CREATE DATABASE embypanel OWNER embypanel;"
-
-# 2. 编译（需要 Go 1.22+；或 make linux 交叉编译后上传）
-make build            # 本机二进制 bin/emby-panel
-# make linux          # CGO_ENABLED=0 GOOS=linux GOARCH=amd64
-
-# 3. 配置环境变量
-sudo mkdir -p /etc/emby-panel
-sudo cp deploy/env.example /etc/emby-panel/env
-sudo nano /etc/emby-panel/env      # 填 PGPASSWORD、EMBY_URL、EMBY_API_KEY 等
-sudo chmod 600 /etc/emby-panel/env
-
-# 4. 首次启动：主密钥与初始管理员密码只打印一次，立即保存！
-./bin/emby-panel
-journalctl -u emby-panel -n 100    # systemd 方式查看一次性日志
-
-# 5. 安装 systemd 服务
-sudo cp deploy/emby-panel.service /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now emby-panel
-```
-
-访问 `http://服务器IP:4444`。生产环境务必按 `docs/部署文档.md` 配置 Nginx HTTPS 反代并设置 `SECURE_COOKIE=true`。
-
-## 环境变量
-
-| 变量 | 默认值 | 说明 |
-|---|---|---|
-| `LISTEN_ADDR` | `0.0.0.0:4444` | 监听地址，不硬编码端口 |
-| `PGHOST` / `PGPORT` | `127.0.0.1` / `5432` | PostgreSQL 地址 |
-| `PGUSER` / `PGDATABASE` | `embypanel` / `embypanel` | 数据库用户/库名 |
-| `PGPASSWORD` | 无（必填） | 数据库密码，仅环境变量 |
-| `PGSSLMODE` | `disable` | 本机部署 disable；远程建议 require |
-| `PG_MAX_CONNS` / `PG_MIN_CONNS` | `10` / `2` | 连接池上下限 |
-| `PANEL_MASTER_KEY` | 缺失时随机生成 | **26 位英文字母**；仅一次性打印 stdout，不入库不落盘 |
-| `EMBY_URL` | 空 | Emby 地址（环境变量优先于后台保存值） |
-| `EMBY_API_KEY` | 空 | Emby API Key（环境变量优先） |
-| `EMBY_TEMPLATE_USER_ID` | 空 | 模板用户 ID，批量建用户复制其全部权限策略 |
-| `TMDB_API_KEY` | 空 | TMDB v3 API Key（环境变量优先） |
-| `WEBHOOK_URL` | 空 | 求片状态变更通知地址（预留 MoviePilot） |
-| `SECURE_COOKIE` | `false` | HTTPS 部署设 `true` |
-| `SCHEMA_FILE` | `deploy/schema.sql` | 启动时自动执行（幂等） |
-| `BOOTSTRAP_ADMIN_USERNAME` | `admin` | 初始管理员用户名 |
-| `BOOTSTRAP_ADMIN_PASSWORD` | 随机 16 位 | 初始管理员密码，仅一次性打印 |
-
-**优先级约定**：环境变量 > 数据库系统配置。密钥类（PG 凭证、主密钥）只认环境变量；主密钥永不入库。
-
 ## 文档索引
 
-- [部署文档](docs/部署文档.md)：PostgreSQL 安装建库授权、主密钥保管与丢失应急、systemd、Nginx HTTPS
-- [定时任务说明](docs/定时任务说明.md)：到期检测 + 每月 1 号额度重置
-- [迁移文档](docs/迁移文档.md)：同 Emby 实例哈希迁移 vs 跨实例明文完整迁移
+- [部署文档](docs/部署文档.md)：零配置启动、主密钥保管与丢失应急、非 root/systemd（可选）、离线预置、HTTPS（可选）、备份升级
+- [定时任务说明](docs/定时任务说明.md)：到期检测与禁用对账 + 每月额度重置 + 到期禁用恢复模式
+- [迁移文档](docs/迁移文档.md)：同 Emby 实例哈希迁移 vs 跨实例明文完整迁移 vs 外部库→内嵌库迁移
 - [公告功能说明](docs/公告功能说明.md)：双公告、版本号、强制阅读交互
 - [卡密自定义天数说明](docs/卡密自定义天数说明.md)：生成规则、状态机、兑换事务
 - [安全自检清单](docs/安全自检清单.md)：9 条硬性要求逐项对照
@@ -136,10 +156,10 @@ sudo systemctl daemon-reload && sudo systemctl enable --now emby-panel
 
 ```bash
 make tidy     # 整理依赖（GOPROXY 默认 https://goproxy.cn,direct）
-make test     # 单元测试（crypto/csvutil/config/模板渲染/业务辅助函数）
+make test     # 单元测试（crypto/csvutil/config/session/tmdb/模板渲染/业务校验矩阵）
 make vet      # 静态检查
 make build    # 本机构建
 make linux    # Linux amd64 交叉编译（CGO_ENABLED=0）
 ```
 
-技术栈：Go 1.22+（仅 `pgx/v5` 与 `golang.org/x/crypto` 两个直接依赖）、PostgreSQL 14+、htmx 1.9.12、Bootstrap 5.3.3（jsDelivr CDN）。
+技术栈：Go 1.22+（直接依赖 `pgx/v5`、`golang.org/x/crypto`、`fergusstrange/embedded-postgres`）、内嵌 PostgreSQL 16、htmx 1.9.12、Bootstrap 5.3.3（jsDelivr CDN + SRI 完整性校验）。

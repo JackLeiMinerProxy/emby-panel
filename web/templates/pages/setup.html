@@ -1,0 +1,27 @@
+{{define "content"}}
+<div class="row justify-content-center">
+  <div class="col-12 col-sm-10 col-md-7 col-lg-5 col-xl-4">
+    <div class="card shadow-sm">
+      <div class="card-body p-4">
+        <h1 class="h4 mb-3 text-center">初始化面板</h1>
+        <p class="small text-muted">首次使用请创建首位管理员账号。创建成功后本页面自动关闭（返回 404），之后请使用登录页。</p>
+        <div id="setup-msg"></div>
+        <form method="post" action="/setup" hx-post="/setup" hx-target="#setup-msg">
+          <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+          <div class="mb-3">
+            <label class="form-label" for="setup-username">管理员用户名（至少 3 个字符）</label>
+            <input type="text" class="form-control" id="setup-username" name="username" minlength="3" maxlength="64" required autocomplete="username" autofocus>
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="setup-password">密码（6~72 位）</label>
+            <input type="password" class="form-control" id="setup-password" name="password" minlength="6" maxlength="72" required autocomplete="new-password">
+          </div>
+          <button class="btn btn-primary w-100">创建管理员并进入面板</button>
+        </form>
+        <hr>
+        <p class="mb-0 small text-muted">主密钥已自动保存到数据目录 master.key 文件（权限 600），请另行离线备份；丢失后存量加密密码无法解密。Emby / TMDB 等参数请登录后在「系统配置」页填写。</p>
+      </div>
+    </div>
+  </div>
+</div>
+{{end}}

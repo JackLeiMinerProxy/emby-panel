@@ -141,9 +141,14 @@
           </div>
           <div class="alert alert-warning py-2 small">开启后导出 <code>local_password_hash</code>，用于同 Emby 实例面板凭证迁移；哈希外泄仍存在离线撞库风险，操作将记入审计。</div>
           <div class="form-check mb-2">
-            <input class="form-check-input" type="checkbox" name="export_plain" value="1" id="exp-plain">
+            <input class="form-check-input" type="checkbox" name="export_plain" value="1" id="exp-plain" {{if not .CipherOK}}disabled{{end}}>
             <label class="form-check-label text-danger fw-bold" for="exp-plain">允许解密导出留存明文密码（高危）</label>
           </div>
+          {{if .CipherOK}}
+          <div class="small text-muted mb-2">主密钥可用 · 密钥指纹 <code>{{.KeyFingerprint}}</code>（用于核对与加密时是否同一把密钥；密钥不符将解密失败，单元格填 [无法解密]）</div>
+          {{else}}
+          <div class="alert alert-secondary py-2 small">主密钥缺失或不可用：解密导出明文已禁用。请通过环境变量 PANEL_MASTER_KEY 或数据目录 master.key 提供正确主密钥后重启。</div>
+          {{end}}
           <div id="export-plain-confirm" class="d-none">
             <div class="alert alert-danger py-2 small">
               <strong>极高风险：</strong>将使用本机主密钥解密 <code>encrypted_password</code> 并输出明文密码。文件一旦外泄即等于账号泄露；密钥缺失或解密失败的单元格填写 [无法解密]。操作完整写入审计日志。

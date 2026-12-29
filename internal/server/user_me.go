@@ -23,6 +23,14 @@ func (a *App) loadMe(w http.ResponseWriter, r *http.Request) (*models.User, *sto
 		a.fail(w, r, http.StatusUnauthorized, "用户不存在，请重新登录")
 		return nil, nil, false
 	}
+	// H5 门禁：归档/手动禁用拒绝访问并吊销全部会话；
+	// 到期自动禁用（expired）放行恢复模式——仅可浏览与兑换续费自救。
+	if u.Status != models.UserActive &&
+		!(u.Status == models.UserDisabled && u.DisabledReason == "expired") {
+		a.Sessions.DestroyByUser(models.RoleUser, sess.ID, "")
+		a.fail(w, r, http.StatusForbidden, "账户已禁用，请联系管理员")
+		return nil, nil, false
+	}
 	bc, err := a.Biz(ctx)
 	if err != nil {
 		a.fail(w, r, http.StatusInternalServerError, "读取配置失败")
@@ -44,10 +52,12 @@ func (a *App) handleMe(w http.ResponseWriter, r *http.Request) {
 	renewals, _, _ := a.Store.ListRenewals(r.Context(), u.ID, 1, 10)
 	reqs, _, _ := a.Store.ListRequests(r.Context(), store.RequestFilter{UserID: u.ID, Page: 1, PageSize: 5})
 	anns, _ := a.Store.ListAnnouncements(r.Context())
+	hasLocal := u.LocalPasswordHash != ""
+	view := u.SanitizedView() // L9：哈希/密文绝不下发前端
 	a.renderPage(w, r, "me", map[string]any{
-		"U": u, "Renewals": renewals, "RecentRequests": reqs,
+		"U": &view, "Renewals": renewals, "RecentRequests": reqs,
 		"Threshold": bc.ExpiryThresholdDays, "Announcements": anns,
-		"HasLocalPassword": u.LocalPasswordHash != "",
+		"HasLocalPassword": hasLocal,
 		"EmbyReady":        func() bool { c, e := a.Emby(r.Context()); return e == nil && c.Configured() }(),
 	})
 }
@@ -64,8 +74,9 @@ func (a *App) handleMyRequests(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, http.StatusInternalServerError, "读取求片失败")
 		return
 	}
+	view := u.SanitizedView() // L9
 	a.renderPage(w, r, "my_requests", map[string]any{
-		"Requests": rows, "PageInfo": NewPageInfo(page, size, total, "/me/requests"), "U": u,
+		"Requests": rows, "PageInfo": NewPageInfo(page, size, total, "/me/requests"), "U": &view,
 	})
 }
 
@@ -85,6 +96,7 @@ func (a *App) handleRedeem(w http.ResponseWriter, r *http.Request) {
 	}
 	var newExp *time.Time
 	var days int
+	var restored bool
 	err := a.Store.InTx(ctx, func(tx pgx.Tx) error {
 		card, e := store.RedeemCardTx(ctx, tx, code, u.ID)
 		if e != nil {
@@ -100,11 +112,11 @@ func (a *App) handleRedeem(w http.ResponseWriter, r *http.Request) {
 				return e
 			}
 		} else {
-			_, ne, e := store.RenewUserTx(ctx, tx, u.ID, days, u.Username, "redeem", code, "自助兑换续费")
+			_, ne, rs, e := store.RenewUserTx(ctx, tx, u.ID, days, u.Username, "redeem", code, "自助兑换续费")
 			if e != nil {
 				return e
 			}
-			newExp = ne
+			newExp, restored = ne, rs
 		}
 		return store.AuditTx(ctx, tx, auditEvent(r, "card_redeem", "card", code,
 			fmt.Sprintf("用户 %s 兑换卡密 %s（%d 天，白名单=%v）", u.Username, code, days, u.IsWhitelist)))
@@ -122,8 +134,16 @@ func (a *App) handleRedeem(w http.ResponseWriter, r *http.Request) {
 		a.okFrag(w, fmt.Sprintf("兑换成功（%d 天）。您是白名单用户，永不过期，本次仅记录台账。", days))
 		return
 	}
+	if restored {
+		// M2：到期禁用自动恢复 → 同步 Emby 启用（失败仅告警，对账任务兜底）
+		a.syncEmbyEnabled(ctx, u.ID, u.EmbyUserID)
+	}
 	w.Header().Set("HX-Refresh", "true")
-	a.okFrag(w, fmt.Sprintf("兑换成功！+%d 天，新到期时间：%s", days, newExp.Format("2006-01-02 15:04")))
+	msg := fmt.Sprintf("兑换成功！+%d 天，新到期时间：%s", days, newExp.Format("2006-01-02 15:04"))
+	if restored {
+		msg += "。账户已恢复正常"
+	}
+	a.okFrag(w, msg)
 }
 
 func normalizeCode(s string) string {
@@ -136,8 +156,9 @@ func (a *App) handleRequestNewPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	view := u.SanitizedView() // L9
 	a.renderPage(w, r, "request_new", map[string]any{
-		"U": u, "Threshold": bc.ExpiryThresholdDays,
+		"U": &view, "Threshold": bc.ExpiryThresholdDays,
 	})
 }
 
@@ -171,7 +192,7 @@ func (a *App) handleTMDBSearch(w http.ResponseWriter, r *http.Request) {
 // 消耗顺序：优先消耗一次性赠送余额，再计入当月已用。
 func (a *App) handleRequestSubmit(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	u, bc, ok := a.loadMe(w, r)
+	u, _, ok := a.loadMe(w, r)
 	if !ok {
 		return
 	}
@@ -179,16 +200,6 @@ func (a *App) handleRequestSubmit(w http.ResponseWriter, r *http.Request) {
 	mediaType := formStr(r, "media_type", 10)
 	if tmdbID <= 0 || (mediaType != models.MediaMovie && mediaType != models.MediaTV) {
 		a.fail(w, r, http.StatusBadRequest, "请先搜索并选择影片条目")
-		return
-	}
-	// ① 时效拦截（白名单豁免；阈值 0=关闭）
-	if !u.IsWhitelist && bc.ExpiryThresholdDays > 0 && u.RemainingDays < bc.ExpiryThresholdDays {
-		a.fail(w, r, http.StatusForbidden, "账户即将到期，无法求片，请先续费")
-		return
-	}
-	// 重复求片校验（同用户+tmdb_id）
-	if has, err := a.Store.UserHasRequest(ctx, u.ID, tmdbID); err == nil && has {
-		a.fail(w, r, http.StatusConflict, "您已提交过该影片的求片，请勿重复提交")
 		return
 	}
 	// 后端复核 TMDB 条目（不信任前端标题/海报）
@@ -199,22 +210,43 @@ func (a *App) handleRequestSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	item, err := cli.GetByID(ctx, mediaType, tmdbID)
 	if err != nil {
-		a.fail(w, r, http.StatusBadRequest, "影片条目无效："+err.Error())
+		// H4：错误细节只进服务端日志（已脱敏），前端返回通用文案
+		logErr("tmdb.getbyid", err)
+		a.fail(w, r, http.StatusBadRequest, "影片条目无效或校验失败，请稍后再试")
 		return
 	}
 
+	// M19/L21：全部业务校验移入事务、用户行加锁后按最新配置复核，杜绝 TOCTOU。
 	err = a.Store.InTx(ctx, func(tx pgx.Tx) error {
-		lu, e := store.UserByIDTx(ctx, tx, u.ID) // 加锁防并发额度竞争
+		lu, e := store.UserByIDTx(ctx, tx, u.ID) // FOR UPDATE 加锁防并发额度竞争
 		if e != nil {
 			return e
 		}
-		eq := bc.MonthlyDefaultQuota
+		// H5：写操作门禁——非 active（含到期恢复模式）一律拒绝
+		if lu.Status != models.UserActive {
+			return store.ErrAccountDisabled
+		}
+		bc2, e := a.Biz(ctx) // 事务内重读最新配置（阈值/额度可能被管理员刚修改）
+		if e != nil {
+			return e
+		}
+		// ① 时效拦截（白名单豁免；阈值 0=关闭；读配置不硬编码）
+		if expiryBlocked(lu, bc2.ExpiryThresholdDays) {
+			return errExpiryBlocked
+		}
+		eq := bc2.MonthlyDefaultQuota
 		if lu.MonthlyRequestQuota != nil && *lu.MonthlyRequestQuota > 0 {
 			eq = *lu.MonthlyRequestQuota
 		}
-		// ② 额度校验（含白名单）
+		// ② 额度校验（含白名单——白名单不免额度）
 		if eq+lu.GiftBalance-lu.MonthlyRequestUsed <= 0 {
 			return errQuotaExhausted
+		}
+		// ③ 重复求片（同用户+tmdb_id+类型，锁内复核）
+		if has, e := store.UserHasRequestTx(ctx, tx, lu.ID, item.ID, item.MediaType); e != nil {
+			return e
+		} else if has {
+			return store.ErrDuplicateRequest
 		}
 		giftConsumed := false
 		if lu.GiftBalance > 0 {
@@ -239,6 +271,10 @@ func (a *App) handleRequestSubmit(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		switch {
+		case errors.Is(err, errExpiryBlocked):
+			a.fail(w, r, http.StatusForbidden, "账户即将到期，无法求片，请先续费")
+		case errors.Is(err, store.ErrAccountDisabled):
+			a.fail(w, r, http.StatusForbidden, "账户已禁用，请先续费或联系管理员")
 		case errors.Is(err, errQuotaExhausted):
 			a.fail(w, r, http.StatusForbidden, "当月求片额度已用完")
 		case errors.Is(err, store.ErrDuplicateRequest):
@@ -254,6 +290,15 @@ func (a *App) handleRequestSubmit(w http.ResponseWriter, r *http.Request) {
 }
 
 var errQuotaExhausted = errors.New("当月求片额度已用完")
+
+// errExpiryBlocked 时效拦截哨兵（M19：事务内复核后返回）。
+var errExpiryBlocked = errors.New("账户即将到期，无法求片，请先续费")
+
+// expiryBlocked 时效拦截规则：非白名单 且 阈值>0 且 剩余天数<阈值。
+// 阈值来自系统配置（0=关闭），绝不硬编码天数。
+func expiryBlocked(u *models.User, threshold int) bool {
+	return !u.IsWhitelist && threshold > 0 && u.RemainingDays < threshold
+}
 
 // handleRequestCancel POST /me/requests/{id}/cancel 撤销（仅已求片状态，返还额度）。
 func (a *App) handleRequestCancel(w http.ResponseWriter, r *http.Request) {
@@ -273,6 +318,10 @@ func (a *App) handleRequestCancel(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, store.ErrCancelNotAllowed) {
 			a.fail(w, r, http.StatusForbidden, "仅「已求片」状态的申请可以撤销；下载中/已入库/已拒绝不返还额度")
+			return
+		}
+		if errors.Is(err, store.ErrAccountDisabled) {
+			a.fail(w, r, http.StatusForbidden, "账户已禁用，请先续费或联系管理员")
 			return
 		}
 		a.fail(w, r, http.StatusBadRequest, err.Error())

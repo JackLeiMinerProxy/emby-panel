@@ -5,6 +5,9 @@
   冲突策略：{{if eq .Conflict "skip"}}跳过{{else if eq .Conflict "overwrite_policy"}}覆盖 Policy{{else}}重置密码{{end}} ·
   失败处理：{{if eq .FailMode "rollback"}}整体回滚{{else}}跳过失败行并记录{{end}}
 </div>
+{{if .ConflictWarning}}
+<div class="alert alert-warning py-2 small">{{.ConflictWarning}}</div>
+{{end}}
 <div class="table-responsive import-preview-scroll">
   <table class="table table-sm align-middle">
     <thead>

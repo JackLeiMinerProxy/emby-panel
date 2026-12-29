@@ -12,6 +12,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -43,6 +44,16 @@ func NewCipher(masterKey string) *Cipher {
 
 // Available 报告主密钥是否可用。
 func (c *Cipher) Available() bool { return c != nil && c.available }
+
+// Fingerprint 返回主密钥派生密钥的 SHA-256 指纹前 8 位 hex（L13）：
+// 供管理员核对当前密钥与备份是否一致；不可用返回空串。不泄露密钥本身。
+func (c *Cipher) Fingerprint() string {
+	if !c.Available() {
+		return ""
+	}
+	sum := sha256.Sum256(c.key[:])
+	return hex.EncodeToString(sum[:])[:8]
+}
 
 // Encrypt 使用 AES-256-GCM 加密明文，输出 base64(nonce||ciphertext||tag)。
 // 每次加密使用全新随机 nonce，认证标签防篡改。

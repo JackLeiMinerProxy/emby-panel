@@ -71,16 +71,23 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, http.StatusBadRequest, "请输入用户名和密码")
 		return
 	}
+	// L4：连续失败锁定（管理员与用户统一按用户名计数）
+	if a.LoginGuard.locked(username) {
+		a.fail(w, r, http.StatusTooManyRequests, "失败次数过多，请 15 分钟后再试")
+		return
+	}
 
 	// 1) 管理员
 	if adm, err := a.Store.AdminByUsername(ctx, username); err == nil {
 		if crypto.CheckPassword(adm.PasswordHash, password) {
+			a.LoginGuard.success(username)
 			sess := a.Sessions.Create(models.RoleAdmin, adm.ID, adm.Username)
 			a.setSessionCookie(w, sess)
 			a.Store.Audit(ctx, auditEvent(r, "login", "admin", fmt.Sprintf("%d", adm.ID), "管理员登录成功"))
 			loginRedirect(w, r, models.RoleAdmin)
 			return
 		}
+		a.LoginGuard.fail(username)
 		a.Store.Audit(ctx, auditEvent(r, "login_failed", "admin", username, "管理员密码错误"))
 		a.fail(w, r, http.StatusUnauthorized, "用户名或密码错误")
 		return
@@ -94,6 +101,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 				a.userLoginSuccess(w, r, u)
 				return
 			}
+			a.LoginGuard.fail(username)
 			a.Store.Audit(ctx, auditEvent(r, "login_failed", "user", username, "面板密码错误"))
 			a.fail(w, r, http.StatusUnauthorized, "用户名或密码错误")
 			return
@@ -101,6 +109,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		// 无本地密码 → Emby 兜底
 		ru, aerr := a.embyAuthenticate(ctx, username, password)
 		if aerr != nil {
+			a.LoginGuard.fail(username)
 			a.Store.Audit(ctx, auditEvent(r, "login_failed", "user", username, "Emby 认证失败"))
 			a.fail(w, r, http.StatusUnauthorized, "用户名或密码错误")
 			return
@@ -122,6 +131,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// 3) 面板无此用户 → Emby 认证成功则首次绑定入库
 	ru, aerr := a.embyAuthenticate(ctx, username, password)
 	if aerr != nil {
+		a.LoginGuard.fail(username)
 		a.fail(w, r, http.StatusUnauthorized, "用户名或密码错误")
 		return
 	}
@@ -153,6 +163,10 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 			"Emby 认证首次绑定入库: "+ru.Name))
 	})
 	if err != nil {
+		if errors.Is(err, store.ErrUsernameTaken) {
+			a.fail(w, r, http.StatusConflict, "用户名已被占用，请联系管理员处理后再登录")
+			return
+		}
 		logErr("login.bind", err)
 		a.fail(w, r, http.StatusInternalServerError, "系统繁忙，请稍后再试")
 		return
@@ -167,6 +181,16 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) userLoginSuccess(w http.ResponseWriter, r *http.Request, u *models.User) {
+	// H5 门禁：归档/手动禁用一律拒绝登录；
+	// 到期自动禁用（disabled_reason=expired）放行「恢复模式」——仅可兑换续费自救。
+	if u.Status != models.UserActive &&
+		!(u.Status == models.UserDisabled && u.DisabledReason == "expired") {
+		a.Store.Audit(r.Context(), auditEvent(r, "login_failed", "user", u.Username,
+			"账户状态拒绝登录 status="+u.Status+" reason="+u.DisabledReason))
+		a.fail(w, r, http.StatusForbidden, "账户已禁用，请联系管理员")
+		return
+	}
+	a.LoginGuard.success(u.Username)
 	sess := a.Sessions.Create(models.RoleUser, u.ID, u.Username)
 	a.setSessionCookie(w, sess)
 	a.Store.Audit(r.Context(), auditEvent(r, "login", "user", fmt.Sprintf("%d", u.ID), "用户登录成功: "+u.Username))
@@ -233,14 +257,14 @@ func (a *App) handleActivate(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, http.StatusServiceUnavailable, "服务器主密钥缺失，无法激活，请联系管理员")
 		return
 	}
+	// L3：卡密预检必须先于用户名占用检查（无有效卡密不能探测用户名；事务内还会加锁复核）
+	if _, err := a.Store.CardByCode(ctx, code); err != nil {
+		a.fail(w, r, http.StatusBadRequest, "卡密无效、已使用或已作废")
+		return
+	}
 	// 用户名占用检查（面板）
 	if _, err := a.Store.UserByUsername(ctx, username); err == nil {
 		a.fail(w, r, http.StatusConflict, "用户名已被占用，请更换")
-		return
-	}
-	// 卡密预检（事务内还会加锁复核）
-	if _, err := a.Store.CardByCode(ctx, code); err != nil {
-		a.fail(w, r, http.StatusBadRequest, "卡密无效、已使用或已作废")
 		return
 	}
 
@@ -261,10 +285,19 @@ func (a *App) handleActivate(w http.ResponseWriter, r *http.Request) {
 	embyID := ""
 	embyCreated := false
 	embyWarning := ""
+	tplStream := 0 // M8：新建用户并发配额默认继承模板用户的流限
 	if cli.Configured() {
 		if exist, e := cli.FindUserByName(ctx, username); e == nil && exist != nil {
 			a.fail(w, r, http.StatusConflict, "该用户名在 Emby 已存在，请直接登录或联系管理员")
 			return
+		}
+		if bc.EmbyTemplateUserID != "" {
+			if tpl, e := cli.GetUser(ctx, bc.EmbyTemplateUserID); e == nil {
+				tplStream = tpl.MaxStream()
+			} else {
+				logErr("activate.template", e) // 读取模板失败：按 0（不限）处理并警告
+				embyWarning = "读取模板用户失败，并发配额按不限处理"
+			}
 		}
 		id, e := cli.CreateUser(ctx, username)
 		if e != nil {
@@ -272,12 +305,17 @@ func (a *App) handleActivate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		embyID, embyCreated = id, true
+		// L12：Emby 设密失败=激活失败（面板与 Emby 密码必须一致），补偿删除刚建用户
 		if e := cli.SetPassword(ctx, id, password); e != nil {
-			embyWarning = "Emby 密码设置失败，请联系管理员"
 			logErr("activate.emby.password", e)
+			if de := cli.DeleteUser(ctx, id); de != nil {
+				logErr("activate.cleanup", de)
+			}
+			a.fail(w, r, http.StatusBadGateway, "Emby 密码设置失败，激活已取消，请重试")
+			return
 		}
 		if bc.EmbyTemplateUserID != "" {
-			if e := cli.ApplyTemplatePolicy(ctx, bc.EmbyTemplateUserID, id, 0); e != nil {
+			if e := cli.ApplyTemplatePolicy(ctx, bc.EmbyTemplateUserID, id, tplStream); e != nil {
 				embyWarning = "模板权限复制失败，请联系管理员"
 				logErr("activate.emby.policy", e)
 			}
@@ -289,11 +327,21 @@ func (a *App) handleActivate(w http.ResponseWriter, r *http.Request) {
 	// 强制双存：bcrypt + AES-GCM（明文仅此刻驻留内存）
 	hash, err := crypto.HashPassword(password)
 	if err != nil {
+		if embyCreated {
+			if de := cli.DeleteUser(ctx, embyID); de != nil {
+				logErr("activate.cleanup", de)
+			}
+		}
 		a.fail(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 	enc, err := a.Cipher.Encrypt(password)
 	if err != nil {
+		if embyCreated {
+			if de := cli.DeleteUser(ctx, embyID); de != nil {
+				logErr("activate.cleanup", de)
+			}
+		}
 		a.fail(w, r, http.StatusServiceUnavailable, "主密钥不可用，无法激活")
 		return
 	}
@@ -302,7 +350,7 @@ func (a *App) handleActivate(w http.ResponseWriter, r *http.Request) {
 	err = a.Store.InTx(ctx, func(tx pgx.Tx) error {
 		id, e := store.CreateUserTx(ctx, tx, &models.User{
 			EmbyUserID: embyID, Username: username, Status: models.UserActive,
-			LocalPasswordHash: hash, EncryptedPassword: enc,
+			LocalPasswordHash: hash, EncryptedPassword: enc, MaxStream: tplStream,
 		})
 		if e != nil {
 			return e
@@ -312,7 +360,8 @@ func (a *App) handleActivate(w http.ResponseWriter, r *http.Request) {
 			return e
 		}
 		newExpire = time.Now().AddDate(0, 0, card.ValidDays)
-		if _, _, e := store.RenewUserTx(ctx, tx, id, card.ValidDays, username, "redeem", code, "卡密激活"); e != nil {
+		// 新激活用户必为 active，restored 恒 false，忽略
+		if _, _, _, e := store.RenewUserTx(ctx, tx, id, card.ValidDays, username, "redeem", code, "卡密激活"); e != nil {
 			return e
 		}
 		if _, e := store.GrantFirstGiftTx(ctx, tx, id, bc.FirstGiftQuota); e != nil {
@@ -330,6 +379,10 @@ func (a *App) handleActivate(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, store.ErrCardInvalid) {
 			a.fail(w, r, http.StatusBadRequest, "卡密无效、已使用或已作废")
+			return
+		}
+		if errors.Is(err, store.ErrUsernameTaken) {
+			a.fail(w, r, http.StatusConflict, "用户名已被占用，请更换")
 			return
 		}
 		logErr("activate.tx", err)
@@ -354,6 +407,11 @@ func (a *App) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	u, err := a.Store.UserByID(ctx, sess.ID)
 	if err != nil {
 		a.fail(w, r, http.StatusInternalServerError, "用户不存在")
+		return
+	}
+	// H5：写操作门禁——任何非 active 状态一律拒绝改密
+	if u.Status != models.UserActive {
+		a.fail(w, r, http.StatusForbidden, "账户已禁用，请先续费或联系管理员")
 		return
 	}
 	mode := formStr(r, "mode", 10)
@@ -423,9 +481,18 @@ func (a *App) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		logErr("password.tx", err)
+		// L11：Emby 侧已改密但面板双存失败 → 明确告知不一致并审计
+		if mode == "emby" {
+			a.Store.Audit(ctx, auditEvent(r, "password_emby_panel_mismatch", "user", fmt.Sprintf("%d", u.ID),
+				"Emby 密码已修改但面板凭证保存失败（双存事务错误）"))
+			a.fail(w, r, http.StatusInternalServerError, "Emby 密码已修改但面板凭证保存失败，请重试")
+			return
+		}
 		a.fail(w, r, http.StatusInternalServerError, "保存失败，请稍后再试")
 		return
 	}
+	// M12：改密成功吊销该用户其余会话（保留当前会话）
+	a.Sessions.DestroyByUser(models.RoleUser, u.ID, sess.Token)
 	a.okFrag(w, "密码修改成功")
 }
 

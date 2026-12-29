@@ -1,10 +1,21 @@
-// Package config 负责从环境变量加载全部运行时配置。
-// 安全约定：
-//   - Emby ApiKey / TMDB ApiKey / PG 凭证 / 面板主密钥全部来自环境变量，严禁硬编码；
-//   - 主密钥（PANEL_MASTER_KEY）缺失时随机生成 26 位英文字母串，仅一次性打印到
-//     标准输出日志，程序不入库、不落盘；
-//   - 环境变量优先于数据库中的同名系统配置：环境变量已提供时数据库值不生效，
-//     缺失时才使用后台页面保存的值；主密钥永远不进入数据库。
+// Package config 负责加载运行时配置（零配置一键启动）。
+//
+// 只有三个环境变量具有默认值语义，其余全部是「可选覆盖」：
+//   - LISTEN_ADDR：监听地址，默认 0.0.0.0:4444，代码不硬编码端口；
+//   - DATA_DIR：数据目录，默认 ./data（内嵌 PG 数据、主密钥文件、二进制缓存）；
+//   - PANEL_MASTER_KEY：可选；缺失时读取 $DATA_DIR/master.key，再缺失则随机生成
+//     48 位 A-Za-z0-9 主密钥，写入该文件（权限 0600）并由 main 单独一行打印一次。
+//
+// 旧环境变量（PGHOST/PGPORT/PGUSER/PGPASSWORD/PGDATABASE/PGSSLMODE/EMBY_URL/
+// EMBY_API_KEY/EMBY_TEMPLATE_USER_ID/TMDB_API_KEY/WEBHOOK_URL/SECURE_COOKIE/
+// SCHEMA_FILE/PG_MAX_CONNS/PG_MIN_CONNS）全部降级为可选覆盖，不再作为启动前置条件：
+//   - 业务参数优先级：环境变量 > 数据库 system_config（应用层 Biz() 合并）；
+//   - 显式设置 PGHOST 时进入外部 PostgreSQL 调试模式（PGExternal=true），
+//     否则使用内嵌 PostgreSQL，连接参数由程序内部生成管理，用户无需配置；
+//   - 主密钥只认环境变量或 master.key 文件，永不入库。
+//
+// 安全约定：Emby/TMDB ApiKey 等敏感配置存数据库或环境变量，严禁硬编码；
+// 主密钥用于 SHA-256(master_key) 派生 AES-256-GCM 密钥（UTF-8 编码后哈希）。
 package config
 
 import (
@@ -14,23 +25,33 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
 
 const (
-	// MasterKeyLen 主密钥固定长度：26 位英文字母。
-	MasterKeyLen = 26
-	// masterKeyAlphabet 主密钥字符集：仅大小写英文字母。
-	masterKeyAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	// MasterKeyLen 主密钥固定长度：48 位。
+	MasterKeyLen = 48
+	// masterKeyAlphabet 主密钥字符集：A-Za-z0-9 共 62 字符，禁止任何符号、空格、换行。
+	masterKeyAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+	// MasterKeyFile 主密钥文件名（位于 DATA_DIR 下，权限 0600）。
+	MasterKeyFile = "master.key"
+	// legacyKeyLen 旧版 26 位纯字母密钥长度：仅兼容存量部署（env/文件提供时接受），
+	// 新生成永远 48 位。旧密钥继续可用以保证存量密文可解密，建议择机轮换。
+	legacyKeyLen = 26
 )
 
-// Config 汇总全部环境变量配置。
+// Config 汇总全部运行时配置。
 type Config struct {
-	// 服务监听地址，默认 0.0.0.0:4444，绝不硬编码端口。
+	// 服务监听地址，默认 0.0.0.0:4444。
 	ListenAddr string
+	// 数据目录，默认 ./data：内嵌 PG 数据(pg/)、二进制缓存(pg-bin/)、
+	// 主密钥(master.key)、内嵌库密码(pgpass)、组件日志(pg-embedded.log)。
+	DataDir string
 
-	// PostgreSQL 连接参数（PGHOST/PGPORT/PGUSER/PGPASSWORD/PGDATABASE）。
+	// PostgreSQL 连接参数。默认内嵌模式：main 启动内嵌 PG 后回填这些字段，
+	// store 层 pgxpool/DSN 语义完全不变。显式设置 PGHOST 时为外部库调试模式。
 	PGHost     string
 	PGPort     string
 	PGUser     string
@@ -39,31 +60,36 @@ type Config struct {
 	PGSSLMode  string
 	PGMaxConns int
 	PGMinConns int
+	PGExternal bool // true=显式提供 PGHOST，使用外部 PostgreSQL（调试覆盖）
 
-	// 面板主密钥：26 位英文字母。程序不持久保存。
+	// 面板主密钥：48 位 A-Za-z0-9（兼容旧版 26 位纯字母）。永不入库。
 	MasterKey          string
-	MasterKeyGenerated bool // true 表示本次启动随机生成（需一次性打印日志）
+	MasterKeyGenerated bool // true=本次启动新生成（需单独一行打印一次，重启不再打印）
+	MasterKeyLegacy    bool // true=正在使用旧版 26 位字母密钥（兼容模式，建议轮换）
 
-	// Emby / TMDB 初始值（环境变量优先；未提供时使用数据库系统配置）。
+	// Emby / TMDB 可选覆盖值（环境变量优先；未提供时使用数据库系统配置）。
 	EmbyURL            string
 	EmbyAPIKey         string
 	EmbyTemplateUserID string
 	TMDBAPIKey         string
 
-	// Webhook 初始值（求片状态变更通知；环境变量优先，未提供时使用数据库配置）。
+	// Webhook 可选覆盖值（求片状态变更通知）。
 	WebhookURL string
 
-	// Cookie 是否强制 Secure（HTTPS 部署时设为 true）。
+	// Cookie 是否强制 Secure。默认 false（HTTP 部署）；HTTPS 反向代理部署建议 true。
 	SecureCookie bool
 
-	// 建表 SQL 文件路径：首次启动自动初始化数据库结构。
+	// SchemaFile 可选覆盖：非空时读取该外部文件建表（调试用）；
+	// 空=使用二进制内嵌的 deploy/schema.sql（空目录一键启动必须有内嵌 SQL）。
 	SchemaFile string
 }
 
-// Load 读取环境变量并校验。主密钥缺失时自动生成。
+// Load 读取配置。无任何必填环境变量：缺失项全部走默认值/内嵌库/数据库配置。
 func Load() (*Config, error) {
 	c := &Config{
 		ListenAddr:         envOr("LISTEN_ADDR", "0.0.0.0:4444"),
+		DataDir:            envOr("DATA_DIR", "./data"),
+		PGExternal:         strings.TrimSpace(os.Getenv("PGHOST")) != "",
 		PGHost:             envOr("PGHOST", "127.0.0.1"),
 		PGPort:             envOr("PGPORT", "5432"),
 		PGUser:             envOr("PGUSER", "embypanel"),
@@ -76,7 +102,7 @@ func Load() (*Config, error) {
 		TMDBAPIKey:         os.Getenv("TMDB_API_KEY"),
 		WebhookURL:         os.Getenv("WEBHOOK_URL"),
 		SecureCookie:       envBool("SECURE_COOKIE", false),
-		SchemaFile:         envOr("SCHEMA_FILE", "deploy/schema.sql"),
+		SchemaFile:         strings.TrimSpace(os.Getenv("SCHEMA_FILE")),
 	}
 
 	var err error
@@ -90,26 +116,64 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("PG_MAX_CONNS/PG_MIN_CONNS 配置不合法")
 	}
 
-	key := strings.TrimSpace(os.Getenv("PANEL_MASTER_KEY"))
-	if key == "" {
-		// 首次初始化：随机生成 26 位英文字母主密钥。
-		// 注意：这里只放入内存，由 main 一次性打印到标准输出，绝不写入任何存储。
-		k, gerr := GenerateMasterKey()
-		if gerr != nil {
-			return nil, fmt.Errorf("生成主密钥失败: %w", gerr)
-		}
-		c.MasterKey = k
-		c.MasterKeyGenerated = true
-	} else {
-		if !ValidMasterKey(key) {
-			return nil, fmt.Errorf("PANEL_MASTER_KEY 必须是恰好 26 位英文字母（大小写均可）")
-		}
-		c.MasterKey = key
+	if err := c.loadMasterKey(); err != nil {
+		return nil, err
 	}
 	return c, nil
 }
 
-// GenerateMasterKey 使用加密安全随机源生成 26 位英文字母主密钥。
+// loadMasterKey 主密钥加载优先级：PANEL_MASTER_KEY 环境变量 > $DATA_DIR/master.key >
+// 随机生成 48 位并写盘（0600）。文件中的密钥原样使用，不做转义/截断/脱敏。
+func (c *Config) loadMasterKey() error {
+	if key := strings.TrimSpace(os.Getenv("PANEL_MASTER_KEY")); key != "" {
+		return c.acceptMasterKey(key, "PANEL_MASTER_KEY 环境变量")
+	}
+	path := filepath.Join(c.DataDir, MasterKeyFile)
+	b, err := os.ReadFile(path)
+	if err == nil {
+		key := strings.TrimSpace(string(b))
+		if key == "" {
+			return fmt.Errorf("主密钥文件 %s 内容为空，请恢复备份或删除该文件后重新生成", path)
+		}
+		return c.acceptMasterKey(key, "主密钥文件 "+path)
+	}
+	if !os.IsNotExist(err) {
+		return fmt.Errorf("读取主密钥文件失败: %w", err)
+	}
+	// 首次初始化：生成 48 位主密钥并持久化到 master.key（重启后不再打印）。
+	if err := os.MkdirAll(c.DataDir, 0700); err != nil {
+		return fmt.Errorf("创建数据目录失败: %w", err)
+	}
+	key, err := GenerateMasterKey()
+	if err != nil {
+		return fmt.Errorf("生成主密钥失败: %w", err)
+	}
+	// 文件内容就是 48 位密钥本身：不附加换行、不转义、不截断。
+	if err := os.WriteFile(path, []byte(key), 0600); err != nil {
+		return fmt.Errorf("写入主密钥文件失败: %w", err)
+	}
+	c.MasterKey = key
+	c.MasterKeyGenerated = true
+	return nil
+}
+
+// acceptMasterKey 校验并接受外部提供的主密钥（env 或文件）。
+// 严格接受 48 位 A-Za-z0-9；兼容旧版 26 位纯字母（存量部署密文仍可解密）。
+func (c *Config) acceptMasterKey(key, source string) error {
+	switch {
+	case ValidMasterKey(key):
+		c.MasterKey = key
+	case validLegacyKey(key):
+		c.MasterKey = key
+		c.MasterKeyLegacy = true
+	default:
+		return fmt.Errorf("%s 提供的主密钥格式非法：必须为恰好 48 位 A-Za-z0-9（兼容旧版 26 位纯字母），不得含符号/空格/换行", source)
+	}
+	return nil
+}
+
+// GenerateMasterKey 使用 crypto/rand 均匀采样生成 48 位 A-Za-z0-9 主密钥。
+// 逐字符 rand.Int(62) 无模偏差，绝不使用 math/rand。
 func GenerateMasterKey() (string, error) {
 	var b strings.Builder
 	b.Grow(MasterKeyLen)
@@ -123,9 +187,22 @@ func GenerateMasterKey() (string, error) {
 	return b.String(), nil
 }
 
-// ValidMasterKey 校验主密钥格式：恰好 26 位英文字母。
+// ValidMasterKey 校验主密钥格式：恰好 48 位，字符集 A-Za-z0-9。
 func ValidMasterKey(k string) bool {
 	if len(k) != MasterKeyLen {
+		return false
+	}
+	for i := 0; i < len(k); i++ {
+		if !strings.ContainsRune(masterKeyAlphabet, rune(k[i])) {
+			return false
+		}
+	}
+	return true
+}
+
+// validLegacyKey 旧版 26 位纯字母密钥（仅兼容存量，新生成不使用）。
+func validLegacyKey(k string) bool {
+	if len(k) != legacyKeyLen {
 		return false
 	}
 	for i := 0; i < len(k); i++ {
@@ -137,7 +214,8 @@ func ValidMasterKey(k string) bool {
 	return true
 }
 
-// DSN 组装 PostgreSQL 连接串（凭证来自环境变量，不做任何硬编码）。
+// DSN 组装 PostgreSQL 连接串。内嵌模式下参数由 main 回填（程序内部生成管理）；
+// 外部调试模式下来自环境变量。不做任何硬编码凭证。
 func (c *Config) DSN() string {
 	u := url.URL{
 		Scheme: "postgres",

@@ -2,8 +2,9 @@
 -- Emby 用户自助管理面板 —— PostgreSQL 完整建表 & 初始化脚本
 -- 适用：PostgreSQL 13+（Ubuntu 22.04/24.04 自带版本均可）
 -- 用法：
---   sudo -u postgres psql -d embypanel -f deploy/schema.sql
--- 服务首次启动时也会自动执行本脚本（幂等，IF NOT EXISTS / ON CONFLICT）。
+--   零配置模式：服务首次启动自动执行内嵌于二进制的本脚本（幂等），无需手动建库；
+--   外部 PostgreSQL（调试覆盖）：psql -d embypanel -f deploy/schema.sql
+--   存量库升级也可单独执行 deploy/migrations/001_security_fixes.sql。
 -- 安全说明：
 --   * 主密钥（PANEL_MASTER_KEY）绝不入库，本脚本不包含任何密钥字段；
 --   * local_password_hash 为 bcrypt 单向哈希，是登录唯一凭证；
@@ -57,6 +58,7 @@ CREATE TABLE IF NOT EXISTS users (
     status                TEXT NOT NULL DEFAULT 'active'
                           CHECK (status IN ('active','disabled','archived')),
     ban_note              TEXT NOT NULL DEFAULT '',      -- 封禁备注
+    disabled_reason       TEXT NOT NULL DEFAULT '',      -- 禁用原因：''/expired(到期自动)/manual(手动封禁)
     note                  TEXT NOT NULL DEFAULT '',
     first_gifted_at       TIMESTAMPTZ,
     created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -65,7 +67,11 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE INDEX IF NOT EXISTS idx_users_expire_at   ON users (expire_at);
 CREATE INDEX IF NOT EXISTS idx_users_whitelist   ON users (is_whitelist);
 CREATE INDEX IF NOT EXISTS idx_users_status      ON users (status);
-CREATE INDEX IF NOT EXISTS idx_users_username    ON users (lower(username));
+-- M17：用户名大小写不敏感唯一索引（替换旧普通索引；存量重名用户名需先去重）
+DROP INDEX IF EXISTS idx_users_username;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_users_username_lower ON users (lower(username));
+-- 升级兼容：存量库补充 disabled_reason 列（幂等；区分到期自动禁用与手动封禁）
+ALTER TABLE users ADD COLUMN IF NOT EXISTS disabled_reason TEXT NOT NULL DEFAULT '';
 
 -- ----------------------------------------------------------------------------
 -- 4. 续费/兑换台账（只增不改，记录每次时效与关键配置变更）
@@ -125,8 +131,10 @@ CREATE TABLE IF NOT EXISTS media_requests (
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
--- 同用户 + tmdb_id 唯一：数据库层面兜底防重复求片
-CREATE UNIQUE INDEX IF NOT EXISTS uq_media_requests_user_tmdb ON media_requests (user_id, tmdb_id);
+-- 同用户 + tmdb_id + media_type 唯一：数据库层面兜底防重复求片
+-- （电影与剧集可能共享同一 TMDB ID，类型必须参与唯一约束）
+DROP INDEX IF EXISTS uq_media_requests_user_tmdb;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_media_requests_user_tmdb_type ON media_requests (user_id, tmdb_id, media_type);
 CREATE INDEX IF NOT EXISTS idx_media_requests_status     ON media_requests (status);
 CREATE INDEX IF NOT EXISTS idx_media_requests_tmdb_id    ON media_requests (tmdb_id);
 CREATE INDEX IF NOT EXISTS idx_media_requests_created_at ON media_requests (created_at);
@@ -225,6 +233,26 @@ CREATE TABLE IF NOT EXISTS import_results (
 CREATE INDEX IF NOT EXISTS idx_import_results_batch ON import_results (batch_id);
 
 -- ----------------------------------------------------------------------------
+-- 12. 枚举值 CHECK 约束（L17：防脏数据绕过应用层校验；幂等重建）
+--     存量行若违反约束会导致升级失败：请先清洗数据再执行。
+-- ----------------------------------------------------------------------------
+ALTER TABLE renewals DROP CONSTRAINT IF EXISTS chk_renewals_kind;
+ALTER TABLE renewals ADD CONSTRAINT chk_renewals_kind
+    CHECK (kind IN ('renew','redeem','whitelist_redeem','admin_adjust','import','gift','whitelist'));
+ALTER TABLE import_batches DROP CONSTRAINT IF EXISTS chk_import_batches_fail_mode;
+ALTER TABLE import_batches ADD CONSTRAINT chk_import_batches_fail_mode
+    CHECK (fail_mode IN ('skip','rollback'));
+ALTER TABLE import_batches DROP CONSTRAINT IF EXISTS chk_import_batches_conflict_policy;
+ALTER TABLE import_batches ADD CONSTRAINT chk_import_batches_conflict_policy
+    CHECK (conflict_policy IN ('skip','overwrite_policy','reset_password'));
+ALTER TABLE import_results DROP CONSTRAINT IF EXISTS chk_import_results_status;
+ALTER TABLE import_results ADD CONSTRAINT chk_import_results_status
+    CHECK (status IN ('success','failed','skipped'));
+ALTER TABLE users DROP CONSTRAINT IF EXISTS chk_users_disabled_reason;
+ALTER TABLE users ADD CONSTRAINT chk_users_disabled_reason
+    CHECK (disabled_reason IN ('','expired','manual'));
+
+-- ----------------------------------------------------------------------------
 -- 种子数据：系统配置默认值（幂等）
 --   * 密钥类配置默认空串：运行时优先读取环境变量，后台页面可填写；
 --   * 主密钥永远不在这里出现。
@@ -242,7 +270,8 @@ INSERT INTO system_config (key, value) VALUES
     ('rate_limit_per_minute', '30'),         -- 通用接口限流（次/分钟/主体）
     ('session_ttl_hours', '168'),            -- 会话有效期（小时）
     ('csv_field_map', ''),                   -- CSV 字段映射 JSON（空=默认表头）
-    ('last_monthly_reset', '')               -- 每月重置标记 YYYY-MM（防重复重置）
+    ('last_monthly_reset', ''),              -- 每月重置标记 YYYY-MM（防重复重置）
+    ('setup_done', '0')                      -- 初始化标记：/setup 创建首位管理员后置 1
 ON CONFLICT (key) DO NOTHING;
 
 -- 种子数据：两条独立公告（默认关闭）

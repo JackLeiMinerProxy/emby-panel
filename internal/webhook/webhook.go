@@ -8,8 +8,24 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"net/url"
 	"time"
 )
+
+// webhookClient L6：独立客户端，超时 10 秒；重定向仅允许同主机且最多 5 次，
+// 防止回调地址被重定向到内网其他主机。
+var webhookClient = &http.Client{
+	Timeout: 10 * time.Second,
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return http.ErrUseLastResponse
+		}
+		if len(via) > 0 && req.URL.Host != via[0].URL.Host {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	},
+}
 
 // RequestStatusPayload 状态变更事件载荷。
 // MoviePilot 侧可订阅本事件，按 tmdb_id/media_type 触发订阅下载。
@@ -29,8 +45,14 @@ type RequestStatusPayload struct {
 }
 
 // NotifyRequestStatus 异步推送状态变更。url 为空则静默跳过（未配置钩子）。
-func NotifyRequestStatus(url string, p RequestStatusPayload) {
-	if url == "" {
+func NotifyRequestStatus(hookURL string, p RequestStatusPayload) {
+	if hookURL == "" {
+		return
+	}
+	// L6：仅允许 http/https，拒绝 file:// 等其他协议
+	u, err := url.Parse(hookURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		log.Printf("[webhook] 回调地址非法（仅支持 http/https），已跳过")
 		return
 	}
 	p.Event = "request_status_changed"
@@ -42,13 +64,13 @@ func NotifyRequestStatus(url string, p RequestStatusPayload) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, hookURL, bytes.NewReader(body))
 		if err != nil {
 			log.Printf("[webhook] 构造请求失败: %v", err)
 			return
 		}
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := webhookClient.Do(req)
 		if err != nil {
 			log.Printf("[webhook] 推送失败: %v", err)
 			return

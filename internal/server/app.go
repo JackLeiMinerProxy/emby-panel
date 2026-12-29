@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"embypanel/internal/config"
@@ -22,18 +23,45 @@ import (
 
 // App 应用上下文。
 type App struct {
-	Cfg       *config.Config
-	Store     *store.Store
-	Cipher    *crypto.Cipher
-	Sessions  *session.Store
-	Limiter   *RateLimiter
-	Templates map[string]*template.Template // 页面名 → 模板集
-	Base      *template.Template            // 布局+片段（htmx 局部渲染用）
+	Cfg        *config.Config
+	Store      *store.Store
+	Cipher     *crypto.Cipher
+	Sessions   *session.Store
+	Limiter    *RateLimiter
+	LoginGuard *loginGuard                   // 登录失败锁定（L4）
+	Templates  map[string]*template.Template // 页面名 → 模板集
+	Base       *template.Template            // 布局+片段（htmx 局部渲染用）
+	setupDone  atomic.Bool                   // 初始化完成标记（首位管理员已创建）
 }
+
+// InitSetupState 启动时判定初始化状态：管理员表非空或 setup_done=1 → 已初始化。
+// 启动时不创建任何管理员账号；未初始化时 SetupGate 将全站重定向 /setup。
+func (a *App) InitSetupState(ctx context.Context) error {
+	n, err := a.Store.AdminCount(ctx)
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		a.setupDone.Store(true)
+		return nil
+	}
+	v, err := a.Store.GetConfig(ctx, "setup_done")
+	if err != nil {
+		return err
+	}
+	a.setupDone.Store(v == "1")
+	return nil
+}
+
+// SetupDone 是否已完成初始化（并发安全）。
+func (a *App) SetupDone() bool { return a.setupDone.Load() }
+
+// markSetupDone /setup 成功创建首位管理员后标记完成（此后 /setup 返回 404）。
+func (a *App) markSetupDone() { a.setupDone.Store(true) }
 
 // NewApp 构造应用。
 func NewApp(cfg *config.Config, st *store.Store, cipher *crypto.Cipher, sessions *session.Store, limiter *RateLimiter) *App {
-	return &App{Cfg: cfg, Store: st, Cipher: cipher, Sessions: sessions, Limiter: limiter}
+	return &App{Cfg: cfg, Store: st, Cipher: cipher, Sessions: sessions, Limiter: limiter, LoginGuard: newLoginGuard()}
 }
 
 // Biz 读取业务配置。

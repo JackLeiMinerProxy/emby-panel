@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -138,7 +139,9 @@ func (a *App) handleAdminSyncHandle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	processed := 0
+	usernameTaken := false
 	for _, id := range ids {
+		var archivedIDs []int64 // M12：归档成功后吊销该用户全部会话
 		err := a.Store.InTx(ctx, func(tx pgx.Tx) error {
 			d, e := store.DiffByIDTx(ctx, tx, id)
 			if e != nil {
@@ -147,38 +150,54 @@ func (a *App) handleAdminSyncHandle(w http.ResponseWriter, r *http.Request) {
 			if d.Handled {
 				return nil
 			}
+			// M4：各分支不再提前 return，统一落到 MarkDiffHandledTx + 通用审计，
+			// 避免差异未标记已处理而反复出现。
 			switch action {
 			case models.SyncMerge:
-				if d.Kind == models.DiffAdded {
-					if exist, e := store.UserByEmbyIDTx(ctx, tx, d.EmbyUserID); e == nil {
+				switch d.Kind {
+				case models.DiffAdded:
+					exist, e := store.UserByEmbyIDTx(ctx, tx, d.EmbyUserID)
+					if e == nil {
 						// 已入库（可能期间通过登录绑定）：只刷新基础信息
-						return store.UpdateBasicInfoTx(ctx, tx, exist.ID, d.EmbyName, d.EmbyAvatar, d.IsAdminEmby)
+						if e := store.UpdateBasicInfoTx(ctx, tx, exist.ID, d.EmbyName, d.EmbyAvatar, d.IsAdminEmby); e != nil {
+							return e
+						}
+					} else {
+						nid, e := store.CreateUserTx(ctx, tx, &models.User{
+							EmbyUserID: d.EmbyUserID, Username: d.EmbyName, AvatarURL: d.EmbyAvatar,
+							IsAdminEmby: d.IsAdminEmby, Status: models.UserActive,
+						})
+						if e != nil {
+							return e
+						}
+						// 首次入库一次性赠送（is_first_gifted 保证只发一次）
+						if _, e := store.GrantFirstGiftTx(ctx, tx, nid, bc.FirstGiftQuota); e != nil {
+							return e
+						}
+						if e := store.AuditTx(ctx, tx, auditEvent(r, "sync_merge_new", "user", fmt.Sprintf("%d", nid),
+							"同步合并新用户入库: "+d.EmbyName)); e != nil {
+							return e
+						}
 					}
-					nid, e := store.CreateUserTx(ctx, tx, &models.User{
-						EmbyUserID: d.EmbyUserID, Username: d.EmbyName, AvatarURL: d.EmbyAvatar,
-						IsAdminEmby: d.IsAdminEmby, Status: models.UserActive,
-					})
-					if e != nil {
-						return e
+				case models.DiffChanged:
+					if d.LocalUserID != nil {
+						if e := store.UpdateBasicInfoTx(ctx, tx, *d.LocalUserID, d.EmbyName, d.EmbyAvatar, d.IsAdminEmby); e != nil {
+							return e
+						}
 					}
-					// 首次入库一次性赠送（is_first_gifted 保证只发一次）
-					if _, e := store.GrantFirstGiftTx(ctx, tx, nid, bc.FirstGiftQuota); e != nil {
-						return e
+				case models.DiffRemoved:
+					// removed 的 merge 按归档处理
+					if d.LocalUserID != nil {
+						u, e := store.UserByIDTx(ctx, tx, *d.LocalUserID)
+						if e != nil {
+							return e
+						}
+						u.Status = models.UserArchived
+						if e := store.SaveUserTx(ctx, tx, u); e != nil {
+							return e
+						}
+						archivedIDs = append(archivedIDs, u.ID)
 					}
-					return store.AuditTx(ctx, tx, auditEvent(r, "sync_merge_new", "user", fmt.Sprintf("%d", nid),
-						"同步合并新用户入库: "+d.EmbyName))
-				}
-				if d.Kind == models.DiffChanged && d.LocalUserID != nil {
-					return store.UpdateBasicInfoTx(ctx, tx, *d.LocalUserID, d.EmbyName, d.EmbyAvatar, d.IsAdminEmby)
-				}
-				// removed 的 merge 按归档处理
-				if d.Kind == models.DiffRemoved && d.LocalUserID != nil {
-					u, e := store.UserByIDTx(ctx, tx, *d.LocalUserID)
-					if e != nil {
-						return e
-					}
-					u.Status = models.UserArchived
-					return store.SaveUserTx(ctx, tx, u)
 				}
 			case models.SyncArchive:
 				if d.LocalUserID != nil {
@@ -190,6 +209,7 @@ func (a *App) handleAdminSyncHandle(w http.ResponseWriter, r *http.Request) {
 					if e := store.SaveUserTx(ctx, tx, u); e != nil {
 						return e
 					}
+					archivedIDs = append(archivedIDs, u.ID)
 				}
 			case models.SyncIgnore:
 				// 不做变更
@@ -202,14 +222,24 @@ func (a *App) handleAdminSyncHandle(w http.ResponseWriter, r *http.Request) {
 		})
 		if err != nil {
 			logErr("sync.handle", err)
+			if errors.Is(err, store.ErrUsernameTaken) {
+				usernameTaken = true
+			}
 			continue
 		}
+		for _, uid := range archivedIDs {
+			a.Sessions.DestroyByUser(models.RoleUser, uid, "")
+		}
 		processed++
+	}
+	msg := fmt.Sprintf("已处理 %d 条", processed)
+	if usernameTaken {
+		msg += "；部分条目用户名已被占用（不区分大小写），请先处理重名后重试"
 	}
 	diffs, _ := a.Store.ListDiffs(ctx, true)
 	if isHTMX(r) {
 		a.renderFrag(w, "sync_table", map[string]any{"Diffs": diffs, "CSRF": SessFrom(ctx).CSRF,
-			"Msg": fmt.Sprintf("已处理 %d 条", processed)})
+			"Msg": msg})
 		return
 	}
 	http.Redirect(w, r, "/admin/sync", http.StatusSeeOther)

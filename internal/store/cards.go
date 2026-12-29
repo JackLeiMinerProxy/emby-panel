@@ -102,12 +102,13 @@ func RedeemCardTx(ctx context.Context, q querier, code string, userID int64) (*m
 	return c, nil
 }
 
-// VoidCards 批量作废：仅未使用的卡密可作废。返回实际作废数量。
-func (s *Store) VoidCards(ctx context.Context, ids []int64, reason string) (int, error) {
+// VoidCardsTx 事务内批量作废：仅未使用的卡密可作废。返回实际作废数量。
+// L1：与审计写入同事务提交，避免作废成功但审计丢失。
+func VoidCardsTx(ctx context.Context, q querier, ids []int64, reason string) (int, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	tag, err := s.Pool.Exec(ctx,
+	tag, err := q.Exec(ctx,
 		`UPDATE redeem_codes SET status='void', voided_at=now(), void_reason=$2
 		 WHERE id=ANY($1) AND status='unused'`, ids, reason)
 	return int(tag.RowsAffected()), err

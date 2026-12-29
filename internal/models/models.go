@@ -68,6 +68,7 @@ type User struct {
 	EncryptedPassword   string // AES-GCM 密文，仅迁移导出；纯哈希导入分支可为空
 	Status              string
 	BanNote             string // 封禁备注
+	DisabledReason      string // 禁用原因：''=未禁用 / expired=到期自动禁用 / manual=管理员封禁
 	Note                string
 	FirstGiftedAt       *time.Time
 	CreatedAt           time.Time
@@ -81,6 +82,15 @@ type User struct {
 // RemainingQuota 当月剩余可用求片次数 = 生效额度 + 赠送余额 - 已用。
 func (u *User) RemainingQuota() int {
 	return u.EffectiveQuota + u.GiftBalance - u.MonthlyRequestUsed
+}
+
+// SanitizedView 返回供前端渲染的脱敏副本：清空密码哈希与密文，
+// 普通用户页面一律使用本副本，杜绝敏感凭证进入模板数据（L9）。
+func (u *User) SanitizedView() User {
+	v := *u
+	v.LocalPasswordHash = ""
+	v.EncryptedPassword = ""
+	return v
 }
 
 // Renewal 续费/兑换台账。

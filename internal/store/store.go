@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"embypanel/deploy"
 	"embypanel/internal/config"
 	"embypanel/internal/models"
 )
@@ -58,13 +59,19 @@ func New(ctx context.Context, cfg *config.Config) (*Store, error) {
 // Close 关闭连接池。
 func (s *Store) Close() { s.Pool.Close() }
 
-// InitSchema 执行建表脚本（幂等）。脚本来自 deploy/schema.sql。
+// InitSchema 执行建表脚本（幂等）。
+// path 为空 = 使用二进制内嵌的 deploy.SchemaSQL（零配置空目录启动）；
+// 非空 = 读取外部文件（SCHEMA_FILE 可选覆盖，调试用）。
 func (s *Store) InitSchema(ctx context.Context, path string) error {
-	sqlBytes, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("读取建表脚本失败: %w", err)
+	script := deploy.SchemaSQL
+	if path != "" {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("读取建表脚本失败: %w", err)
+		}
+		script = string(b)
 	}
-	if _, err := s.Pool.Exec(ctx, string(sqlBytes)); err != nil {
+	if _, err := s.Pool.Exec(ctx, script); err != nil {
 		return fmt.Errorf("执行建表脚本失败: %w", err)
 	}
 	return nil
@@ -114,6 +121,17 @@ func (s *Store) SetConfig(ctx context.Context, key, value string) error {
 		 ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()`, key, value)
 	return err
 }
+
+// SetConfigTx 事务内写入配置项（upsert）。月度重置标记与重置操作同事务提交（L2）。
+func SetConfigTx(ctx context.Context, q querier, key, value string) error {
+	_, err := q.Exec(ctx,
+		`INSERT INTO system_config(key,value,updated_at) VALUES($1,$2,now())
+		 ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()`, key, value)
+	return err
+}
+
+// ErrUsernameTaken 用户名已被占用（大小写不敏感唯一索引冲突，M17）。
+var ErrUsernameTaken = errors.New("用户名已被占用，请更换")
 
 // BizConfig 业务配置快照（数据库值优先，环境变量兜底在应用层合并）。
 type BizConfig struct {
@@ -208,20 +226,48 @@ func (s *Store) AdminByID(ctx context.Context, id int64) (*models.Admin, error) 
 	return scanAdmin(s.Pool.QueryRow(ctx, `SELECT `+adminCols+` FROM admins WHERE id=$1`, id))
 }
 
-// EnsureBootstrapAdmin 首次启动且无任何管理员时创建初始管理员。
-// 返回 created=true 表示本次创建（调用方应提示尽快修改密码）。
-func (s *Store) EnsureBootstrapAdmin(ctx context.Context, username, passwordHash string) (bool, error) {
+// AdminCount 管理员数量（启动时判定是否需要 /setup 引导）。
+func (s *Store) AdminCount(ctx context.Context) (int, error) {
 	var n int
-	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM admins`).Scan(&n); err != nil {
-		return false, err
-	}
-	if n > 0 {
-		return false, nil
-	}
-	_, err := s.Pool.Exec(ctx,
-		`INSERT INTO admins(username,password_hash,display_name) VALUES($1,$2,'初始管理员')
-		 ON CONFLICT(username) DO NOTHING`, username, passwordHash)
-	return err == nil, err
+	err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM admins`).Scan(&n)
+	return n, err
+}
+
+// SetupFirstAdmin /setup 引导页创建首位管理员（仅管理员表为空时允许）。
+// 咨询事务锁 + 空表检查防并发重复创建；同事务置 setup_done=1 并写审计。
+// 返回 created=false 表示已被其他请求初始化（调用方应提示直接登录）。
+func (s *Store) SetupFirstAdmin(ctx context.Context, username, passwordHash, ip string) (bool, error) {
+	created := false
+	err := s.InTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('embypanel_setup'))`); err != nil {
+			return err
+		}
+		var n int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM admins`).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return nil
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO admins(username,password_hash,display_name) VALUES($1,$2,'首位管理员')`,
+			username, passwordHash); err != nil {
+			return err
+		}
+		if err := SetConfigTx(ctx, tx, "setup_done", "1"); err != nil {
+			return err
+		}
+		if err := AuditTx(ctx, tx, models.AuditLog{
+			ActorType: "system", ActorName: username,
+			Action: "admin_setup", TargetType: "admin", TargetID: username,
+			Detail: "通过 /setup 创建首位管理员", IP: ip,
+		}); err != nil {
+			return err
+		}
+		created = true
+		return nil
+	})
+	return created, err
 }
 
 // UpdateAdminPassword 修改管理员密码哈希。

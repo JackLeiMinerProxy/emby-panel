@@ -2,11 +2,13 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"embypanel/internal/models"
 )
@@ -14,7 +16,7 @@ import (
 // userCols 用户表全部列（顺序与 scanUser 严格对应）。
 const userCols = `id, emby_user_id, username, avatar_url, is_admin_emby, is_whitelist,
 	max_stream, monthly_request_quota, monthly_request_used, gift_balance, is_first_gifted,
-	expire_at, local_password_hash, encrypted_password, status, ban_note, note,
+	expire_at, local_password_hash, encrypted_password, status, ban_note, disabled_reason, note,
 	first_gifted_at, created_at, updated_at`
 
 func scanUser(row pgx.Row) (*models.User, error) {
@@ -22,7 +24,7 @@ func scanUser(row pgx.Row) (*models.User, error) {
 	err := row.Scan(&u.ID, &u.EmbyUserID, &u.Username, &u.AvatarURL, &u.IsAdminEmby,
 		&u.IsWhitelist, &u.MaxStream, &u.MonthlyRequestQuota, &u.MonthlyRequestUsed,
 		&u.GiftBalance, &u.IsFirstGifted, &u.ExpireAt, &u.LocalPasswordHash,
-		&u.EncryptedPassword, &u.Status, &u.BanNote, &u.Note, &u.FirstGiftedAt,
+		&u.EncryptedPassword, &u.Status, &u.BanNote, &u.DisabledReason, &u.Note, &u.FirstGiftedAt,
 		&u.CreatedAt, &u.UpdatedAt)
 	if err != nil {
 		return nil, wrapNotFound(err)
@@ -145,13 +147,18 @@ func createUserTx(ctx context.Context, q querier, u *models.User) (int64, error)
 	err := q.QueryRow(ctx, `
 		INSERT INTO users (emby_user_id, username, avatar_url, is_admin_emby, is_whitelist,
 			max_stream, monthly_request_quota, monthly_request_used, gift_balance, is_first_gifted,
-			expire_at, local_password_hash, encrypted_password, status, ban_note, note, first_gifted_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+			expire_at, local_password_hash, encrypted_password, status, ban_note, disabled_reason, note, first_gifted_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
 		RETURNING id`,
 		u.EmbyUserID, u.Username, u.AvatarURL, u.IsAdminEmby, u.IsWhitelist,
 		u.MaxStream, u.MonthlyRequestQuota, u.MonthlyRequestUsed, u.GiftBalance, u.IsFirstGifted,
-		u.ExpireAt, u.LocalPasswordHash, u.EncryptedPassword, u.Status, u.BanNote, u.Note,
+		u.ExpireAt, u.LocalPasswordHash, u.EncryptedPassword, u.Status, u.BanNote, u.DisabledReason, u.Note,
 		u.FirstGiftedAt).Scan(&id)
+	// M17：用户名大小写不敏感唯一索引冲突 → 友好哨兵错误
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && strings.Contains(pgErr.ConstraintName, "username") {
+		return 0, ErrUsernameTaken
+	}
 	return id, err
 }
 
@@ -166,12 +173,12 @@ func SaveUserTx(ctx context.Context, q querier, u *models.User) error {
 		UPDATE users SET username=$2, avatar_url=$3, is_admin_emby=$4, is_whitelist=$5,
 			max_stream=$6, monthly_request_quota=$7, monthly_request_used=$8, gift_balance=$9,
 			is_first_gifted=$10, expire_at=$11, local_password_hash=$12, encrypted_password=$13,
-			status=$14, ban_note=$15, note=$16, first_gifted_at=$17, updated_at=now()
+			status=$14, ban_note=$15, disabled_reason=$16, note=$17, first_gifted_at=$18, updated_at=now()
 		WHERE id=$1`,
 		u.ID, u.Username, u.AvatarURL, u.IsAdminEmby, u.IsWhitelist,
 		u.MaxStream, u.MonthlyRequestQuota, u.MonthlyRequestUsed, u.GiftBalance,
 		u.IsFirstGifted, u.ExpireAt, u.LocalPasswordHash, u.EncryptedPassword,
-		u.Status, u.BanNote, u.Note, u.FirstGiftedAt)
+		u.Status, u.BanNote, u.DisabledReason, u.Note, u.FirstGiftedAt)
 	return err
 }
 
@@ -183,14 +190,6 @@ func UserByEmbyIDTx(ctx context.Context, q querier, embyID string) (*models.User
 // UserByIDTx 事务内加行锁读取用户（对外导出供处理器使用）。
 func UserByIDTx(ctx context.Context, q querier, id int64) (*models.User, error) {
 	return userByIDTx(ctx, q, id)
-}
-
-// SetLocalHashTx 仅更新本地 bcrypt 哈希（Emby 密码重置后同步登录凭证；
-// 不触碰 encrypted_password——它只保存面板侧设置的明文密文）。
-func SetLocalHashTx(ctx context.Context, q querier, userID int64, hash string) error {
-	_, err := q.Exec(ctx,
-		`UPDATE users SET local_password_hash=$2, updated_at=now() WHERE id=$1`, userID, hash)
-	return err
 }
 
 // UpdateBasicInfoTx 同步专用：只更新 Emby 基础信息，绝不触碰本地业务字段。
@@ -218,11 +217,14 @@ func GrantFirstGiftTx(ctx context.Context, q querier, userID int64, gift int) (b
 }
 
 // RenewUserTx 续费：在原到期时间上叠加时长（已过期则从当前时间起算），不覆盖。
-// 事务内调用；返回旧/新到期时间。
-func RenewUserTx(ctx context.Context, q querier, userID int64, days int, operator, kind, code, note string) (*time.Time, *time.Time, error) {
+// 事务内调用；返回旧/新到期时间与 restored 标志。
+// M2/H5：因到期被自动禁用（disabled_reason=expired）的用户，续费后新到期时间
+// 在未来则自动恢复 active；管理员手动封禁（manual）不自动解封。
+// restored=true 时调用方需在事务外同步启用 Emby 用户。
+func RenewUserTx(ctx context.Context, q querier, userID int64, days int, operator, kind, code, note string) (*time.Time, *time.Time, bool, error) {
 	u, err := userByIDTx(ctx, q, userID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	old := u.ExpireAt
 	base := time.Now()
@@ -231,16 +233,26 @@ func RenewUserTx(ctx context.Context, q querier, userID int64, days int, operato
 	}
 	newExp := base.AddDate(0, 0, days)
 	u.ExpireAt = &newExp
+	restored := false
+	if u.Status == models.UserDisabled && u.DisabledReason == "expired" && newExp.After(time.Now()) {
+		u.Status = models.UserActive
+		u.DisabledReason = ""
+		restored = true
+		if note != "" {
+			note += "；"
+		}
+		note += "到期禁用自动恢复"
+	}
 	if err := SaveUserTx(ctx, q, u); err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	if err := addRenewalTx(ctx, q, models.Renewal{
 		UserID: userID, Operator: operator, Kind: kind, PackageDays: days,
 		OldExpireAt: old, NewExpireAt: &newExp, Code: code, Note: note,
 	}); err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
-	return old, &newExp, nil
+	return old, &newExp, restored, nil
 }
 
 // SetPasswordDualTx 强制双存：bcrypt 哈希 + AES-GCM 密文同时写入（事务内）。
@@ -251,11 +263,11 @@ func SetPasswordDualTx(ctx context.Context, q querier, userID int64, hash, encry
 	return err
 }
 
-// ExpireSweep 到期检测：仅非白名单、active、已到期的用户置为 disabled。
+// ExpireSweep 到期检测：仅非白名单、active、已到期的用户置为 disabled（原因 expired）。
 // 返回受影响用户（供调用方同步禁用 Emby）。白名单完全跳过。
 func (s *Store) ExpireSweep(ctx context.Context) ([]models.User, error) {
 	rows, err := s.Pool.Query(ctx, `
-		UPDATE users SET status='disabled', updated_at=now()
+		UPDATE users SET status='disabled', disabled_reason='expired', updated_at=now()
 		WHERE is_whitelist=FALSE AND status='active'
 		  AND expire_at IS NOT NULL AND expire_at <= now()
 		RETURNING `+userCols)
@@ -274,44 +286,62 @@ func (s *Store) ExpireSweep(ctx context.Context) ([]models.User, error) {
 	return out, rows.Err()
 }
 
-// ResetMonthlyUsage 每月 1 号：逐个将全部用户当月已用求片计数清零。
-// 在单个事务内逐行执行，保证原子性；赠送余额与 is_first_gifted 不受影响
-// （首次赠送是一次性的，月度重置不会重复发放）。
-func (s *Store) ResetMonthlyUsage(ctx context.Context) (int, error) {
-	count := 0
-	err := s.InTx(ctx, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT id FROM users WHERE monthly_request_used > 0 ORDER BY id`)
+// DisabledNonWhitelist H3 对账用：本地已禁用的非白名单用户（排除 local- 占位绑定）。
+// 调度器逐个核对 Emby 侧启用状态，补禁用此前同步失败或被外部改回的用户。
+func (s *Store) DisabledNonWhitelist(ctx context.Context) ([]models.User, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT `+userCols+` FROM users
+		WHERE status='disabled' AND is_whitelist=FALSE AND emby_user_id NOT LIKE 'local-%'
+		ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []models.User
+	for rows.Next() {
+		u, err := scanUser(rows)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		var ids []int64
-		for rows.Next() {
-			var id int64
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return err
-			}
-			ids = append(ids, id)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		for _, id := range ids {
-			if _, err := tx.Exec(ctx,
-				`UPDATE users SET monthly_request_used=0, updated_at=now() WHERE id=$1`, id); err != nil {
-				return err
-			}
-			count++
-		}
-		return nil
-	})
-	return count, err
+		out = append(out, *u)
+	}
+	return out, rows.Err()
 }
 
-// AllUsers 导出/同步用：读取全部用户（不分页）。
+// ResetMonthlyUsageTx 事务内逐个将全部用户当月已用求片计数清零（M1/L2）。
+// 调用方须在同一事务内写入 last_monthly_reset 标记与审计，保证原子性；
+// 赠送余额与 is_first_gifted 不受影响（首次赠送是一次性的，月度重置不会重复发放）。
+func ResetMonthlyUsageTx(ctx context.Context, q querier) (int, error) {
+	rows, err := q.Query(ctx, `SELECT id FROM users WHERE monthly_request_used > 0 ORDER BY id`)
+	if err != nil {
+		return 0, err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, id := range ids {
+		if _, err := q.Exec(ctx,
+			`UPDATE users SET monthly_request_used=0, updated_at=now() WHERE id=$1`, id); err != nil {
+			return 0, err
+		}
+		count++
+	}
+	return count, nil
+}
+
+// AllUsers 导出/同步用：读取全部用户（不分页，上限 10 万行，L18）。
 func (s *Store) AllUsers(ctx context.Context) ([]models.User, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT `+userCols+` FROM users ORDER BY id`)
+	rows, err := s.Pool.Query(ctx, `SELECT `+userCols+` FROM users ORDER BY id LIMIT 100000`)
 	if err != nil {
 		return nil, err
 	}

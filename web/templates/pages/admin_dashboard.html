@@ -2,9 +2,9 @@
 <h1 class="h3 mb-3">仪表盘</h1>
 
 {{if .KeyGenerated}}
-<div class="alert alert-danger">
-  <strong>主密钥为本次启动随机生成，仅一次性打印到服务标准输出日志！</strong>
-  请立即从日志中保存，并写入环境变量 <code>PANEL_MASTER_KEY</code> 后重启服务；否则下次重启将生成新密钥，存量加密密码无法解密。
+<div class="alert alert-warning">
+  <strong>主密钥为本次启动随机生成（48 位），已一次性打印到服务标准输出日志，并写入数据目录 <code>master.key</code>（权限 600）。</strong>
+  请立即从日志或 <code>master.key</code> 文件复制保存并离线备份；重启后不再打印。密钥文件丢失或损坏且无备份时，存量加密密码将无法解密。
 </div>
 {{end}}
 

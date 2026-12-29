@@ -81,14 +81,22 @@ func Cell(row []string, idx map[string]int, field string) string {
 	return strings.TrimSpace(row[i])
 }
 
-// SafeCell 导出单元格防公式注入：以 = + - @ 开头时加单引号前缀。
+// SafeCell 导出单元格防公式注入（M9）：
+//   - 首字符为 = + - @ \t \r 时加单引号前缀（Tab/CR 同样可触发 Excel 公式解析）；
+//   - 前导空白后隐藏公式触发字符（如 " =cmd"）同样加前缀。
 func SafeCell(s string) string {
 	if s == "" {
 		return ""
 	}
 	switch s[0] {
-	case '=', '+', '-', '@':
+	case '=', '+', '-', '@', '\t', '\r':
 		return "'" + s
+	}
+	if t := strings.TrimLeft(s, " \t\r\n"); t != "" {
+		switch t[0] {
+		case '=', '+', '-', '@':
+			return "'" + s
+		}
 	}
 	return s
 }

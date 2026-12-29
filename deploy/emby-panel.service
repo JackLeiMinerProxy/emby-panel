@@ -1,13 +1,18 @@
-# emby-panel systemd 服务单元
+# emby-panel systemd 服务单元（可选示例——直接命令行运行同样可用，不依赖 systemd）
 # 安装：sudo cp deploy/emby-panel.service /etc/systemd/system/
 #       sudo systemctl daemon-reload && sudo systemctl enable --now emby-panel
-# 前置：创建专用系统用户 embypanel；二进制与 deploy/schema.sql 放在 /opt/emby-panel；
-#       环境变量文件 /etc/emby-panel/env（chmod 600，含数据库密码与主密钥）。
+# 前置：
+#   1. 创建专用系统用户（内嵌 PostgreSQL 拒绝 root 运行，必须非 root）：
+#      sudo useradd --system --home /opt/emby-panel --shell /usr/sbin/nologin embypanel
+#   2. 二进制放 /opt/emby-panel/emby-panel，目录属主 embypanel：
+#      sudo mkdir -p /opt/emby-panel && sudo cp bin/emby-panel /opt/emby-panel/
+#      sudo chown -R embypanel:embypanel /opt/emby-panel
+#   3. 无需安装 PostgreSQL、无需建表 SQL 文件（全部内嵌）；
+#      数据自动落在 /opt/emby-panel/data（DATA_DIR 可改）。
 
 [Unit]
-Description=Emby User Self-Service Panel (Go + PostgreSQL)
-Documentation=file:///opt/emby-panel/docs/部署文档.md
-After=network-online.target postgresql.service
+Description=Emby User Self-Service Panel (Go + embedded PostgreSQL)
+After=network-online.target
 Wants=network-online.target
 
 [Service]
@@ -15,13 +20,17 @@ Type=simple
 User=embypanel
 Group=embypanel
 WorkingDirectory=/opt/emby-panel
-EnvironmentFile=/etc/emby-panel/env
+Environment=DATA_DIR=/opt/emby-panel/data
+# 可选环境变量文件（全部变量可选，见 deploy/env.example）：
+# EnvironmentFile=/etc/emby-panel/env
 ExecStart=/opt/emby-panel/emby-panel
 Restart=always
 RestartSec=3
-# 首次启动的一次性主密钥/初始管理员密码会进入 journal：
-#   journalctl -u emby-panel -n 100
-# 保存后请立即把 PANEL_MASTER_KEY 写入 /etc/emby-panel/env 并重启。
+# 首次启动的一次性主密钥行会进入 journal：
+#   journalctl -u emby-panel -n 100 --no-pager
+# 密钥已持久化在 data/master.key（600），重启不再打印。
+# 安全提示：保存密钥后建议清理 journal 中的明文密钥行：
+#   sudo journalctl --rotate && sudo journalctl --vacuum-time=1s
 
 # ---- 基础加固 ----
 NoNewPrivileges=true
@@ -30,7 +39,7 @@ ProtectSystem=full
 ProtectHome=true
 LimitNOFILE=65535
 
-# 日志走 journald（标准输出）
+# 日志走 journald（标准输出）；内嵌 PG 自身日志在 data/pg-embedded.log
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=emby-panel

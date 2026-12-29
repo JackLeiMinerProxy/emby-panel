@@ -5,7 +5,10 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"embypanel/internal/csvutil"
+	"embypanel/internal/store"
 )
 
 // csvDownload 设置下载响应头（文件名带日期）。
@@ -41,13 +44,28 @@ func (a *App) handleExportUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	bc, _ := a.Biz(ctx)
 
-	// 高危操作审计先落库（与导出同请求，确保留痕）
-	if exportHash {
-		a.Store.Audit(ctx, auditEvent(r, "export_hash_enabled", "export", "", "开启导出本地 bcrypt 密码哈希"))
-	}
-	if exportPlain {
-		a.Store.Audit(ctx, auditEvent(r, "export_plain_decrypt", "export", "",
-			fmt.Sprintf("解密导出留存明文密码，共 %d 个用户（红色二次确认通过）", len(users))))
+	// M10：高危操作审计必须先事务落库，写入失败立即中止导出（绝不输出无审计的敏感数据）。
+	if exportHash || exportPlain {
+		err := a.Store.InTx(ctx, func(tx pgx.Tx) error {
+			if exportHash {
+				if e := store.AuditTx(ctx, tx, auditEvent(r, "export_hash_enabled", "export", "",
+					"开启导出本地 bcrypt 密码哈希")); e != nil {
+					return e
+				}
+			}
+			if exportPlain {
+				if e := store.AuditTx(ctx, tx, auditEvent(r, "export_plain_decrypt", "export", "",
+					fmt.Sprintf("解密导出留存明文密码，共 %d 个用户（红色二次确认通过）", len(users)))); e != nil {
+					return e
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			logErr("export.audit", err)
+			a.fail(w, r, http.StatusInternalServerError, "审计写入失败，导出已中止")
+			return
+		}
 	}
 
 	csvDownload(w, "users")
@@ -74,14 +92,14 @@ func (a *App) handleExportUsers(w http.ResponseWriter, r *http.Request) {
 			remain = fmt.Sprintf("%d", u.RemainingDays)
 		}
 		row := []string{
-			u.EmbyUserID, csvutil.SafeCell(u.Username), fmtTimePtr(u.ExpireAt),
+			csvutil.SafeCell(u.EmbyUserID), csvutil.SafeCell(u.Username), fmtTimePtr(u.ExpireAt),
 			boolText(u.IsWhitelist), fmt.Sprintf("%d", u.MaxStream),
 			quotaText(u.MonthlyRequestQuota), fmt.Sprintf("%d", u.MonthlyRequestUsed),
 			fmt.Sprintf("%d", u.RemainingQuota()), csvutil.SafeCell(u.Note),
 			u.Status, remain,
 		}
 		if exportHash {
-			row = append(row, u.LocalPasswordHash)
+			row = append(row, csvutil.SafeCell(u.LocalPasswordHash))
 		}
 		if exportPlain {
 			plain := "[无法解密]"
@@ -90,7 +108,7 @@ func (a *App) handleExportUsers(w http.ResponseWriter, r *http.Request) {
 					plain = p
 				}
 			}
-			row = append(row, plain)
+			row = append(row, csvutil.SafeCell(plain))
 		}
 		_ = cw.Write(row)
 	}
@@ -127,7 +145,7 @@ func (a *App) handleExportRenewals(w http.ResponseWriter, r *http.Request) {
 		_ = cw.Write([]string{
 			fmt.Sprintf("%d", x.ID), csvutil.SafeCell(x.Username), csvutil.SafeCell(x.Operator),
 			x.Kind, fmt.Sprintf("%d", x.PackageDays), fmtTimePtr(x.OldExpireAt), fmtTimePtr(x.NewExpireAt),
-			x.Code, csvutil.SafeCell(x.Note), x.CreatedAt.Format("2006-01-02 15:04:05"),
+			csvutil.SafeCell(x.Code), csvutil.SafeCell(x.Note), x.CreatedAt.Format("2006-01-02 15:04:05"),
 		})
 	}
 	cw.Flush()
@@ -167,7 +185,7 @@ func (a *App) handleExportCards(w http.ResponseWriter, r *http.Request) {
 	_ = cw.Write([]string{"code", "绑定天数", "状态", "创建人", "兑换用户", "兑换时间", "作废原因", "创建时间"})
 	for _, x := range rows {
 		_ = cw.Write([]string{
-			x.Code, fmt.Sprintf("%d", x.ValidDays), x.Status, csvutil.SafeCell(x.CreatedBy),
+			csvutil.SafeCell(x.Code), fmt.Sprintf("%d", x.ValidDays), x.Status, csvutil.SafeCell(x.CreatedBy),
 			csvutil.SafeCell(x.UsedByUsername), fmtTimePtr(x.UsedAt), csvutil.SafeCell(x.VoidReason),
 			x.CreatedAt.Format("2006-01-02 15:04:05"),
 		})
@@ -189,7 +207,7 @@ func (a *App) handleExportAudit(w http.ResponseWriter, r *http.Request) {
 	for _, x := range rows {
 		_ = cw.Write([]string{
 			fmt.Sprintf("%d", x.ID), x.ActorType, csvutil.SafeCell(x.ActorName), x.Action,
-			x.TargetType, x.TargetID, csvutil.SafeCell(x.Detail), x.IP,
+			x.TargetType, csvutil.SafeCell(x.TargetID), csvutil.SafeCell(x.Detail), x.IP,
 			x.CreatedAt.Format("2006-01-02 15:04:05"),
 		})
 	}

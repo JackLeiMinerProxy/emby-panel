@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -44,10 +45,11 @@ func (a *App) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	views := buildUserViews(users, bc.MonthlyDefaultQuota)
-	baseURL := "/admin/users?q=" + f.Query + "&status=" + f.Status + "&whitelist=" + f.Whitelist
+	baseURL := "/admin/users?q=" + url.QueryEscape(f.Query) + "&status=" + url.QueryEscape(f.Status) + "&whitelist=" + url.QueryEscape(f.Whitelist)
 	a.renderPage(w, r, "admin_users", map[string]any{
 		"Users": views, "PageInfo": NewPageInfo(page, size, total, baseURL),
 		"Filter": f, "Threshold": bc.ExpiryThresholdDays, "DefaultQuota": bc.MonthlyDefaultQuota,
+		"CipherOK": a.Cipher.Available(), "KeyFingerprint": a.Cipher.Fingerprint(), // L13
 	})
 }
 
@@ -132,6 +134,12 @@ func (a *App) handleAdminUserSave(w http.ResponseWriter, r *http.Request) {
 		oldWhitelist, oldStream, oldQuota, oldStatus = u.IsWhitelist, u.MaxStream, u.MonthlyRequestQuota, u.Status
 		u.IsWhitelist, u.MaxStream, u.MonthlyRequestQuota = whitelist, maxStream, quota
 		u.ExpireAt, u.Status, u.Note, u.BanNote = expireAt, status, note, banNote
+		// H5/M2：管理员操作视为手动禁用；启用时清空原因
+		if status == models.UserDisabled {
+			u.DisabledReason = "manual"
+		} else {
+			u.DisabledReason = ""
+		}
 		if e := store.SaveUserTx(ctx, tx, u); e != nil {
 			return e
 		}
@@ -158,6 +166,10 @@ func (a *App) handleAdminUserSave(w http.ResponseWriter, r *http.Request) {
 		logErr("user.save", err)
 		a.fail(w, r, http.StatusInternalServerError, "保存失败")
 		return
+	}
+	// M12：禁用即吊销该用户全部会话
+	if status == models.UserDisabled {
+		a.Sessions.DestroyByUser(models.RoleUser, id, "")
 	}
 
 	// 同步 Emby（失败不阻断面板保存，记录提示）
@@ -226,9 +238,10 @@ func (a *App) handleAdminUserRenew(w http.ResponseWriter, r *http.Request) {
 	}
 	note := formStr(r, "note", 200)
 	var newExp *time.Time
+	var restored bool
 	err := a.Store.InTx(ctx, func(tx pgx.Tx) error {
 		var e error
-		_, newExp, e = store.RenewUserTx(ctx, tx, id, days, SessFrom(ctx).Username, "renew", "", note)
+		_, newExp, restored, e = store.RenewUserTx(ctx, tx, id, days, SessFrom(ctx).Username, "renew", "", note)
 		if e != nil {
 			return e
 		}
@@ -240,8 +253,37 @@ func (a *App) handleAdminUserRenew(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, http.StatusInternalServerError, "续费失败")
 		return
 	}
+	if restored {
+		if u, e := a.Store.UserByID(ctx, id); e == nil {
+			a.syncEmbyEnabled(ctx, id, u.EmbyUserID)
+		}
+	}
 	w.Header().Set("HX-Refresh", "true")
-	a.okFrag(w, fmt.Sprintf("续费成功：+%d 天，新到期 %s", days, newExp.Format("2006-01-02 15:04")))
+	msg := fmt.Sprintf("续费成功：+%d 天，新到期 %s", days, newExp.Format("2006-01-02 15:04"))
+	if restored {
+		msg += "（到期禁用已自动恢复）"
+	}
+	a.okFrag(w, msg)
+}
+
+// syncEmbyEnabled 续费恢复后同步 Emby 启用状态（M2）。
+// Emby 未配置跳过；失败记日志+审计，由到期对账任务兜底重试。
+func (a *App) syncEmbyEnabled(ctx context.Context, userID int64, embyID string) {
+	cli, err := a.Emby(ctx)
+	if err != nil || !cli.Configured() {
+		return
+	}
+	if strings.HasPrefix(embyID, "local-") {
+		return // 本地占位用户无 Emby 侧
+	}
+	if e := cli.SetDisabled(ctx, embyID, false); e != nil {
+		logErr("renew.emby.enable", e)
+		a.Store.Audit(ctx, models.AuditLog{
+			ActorType: "system", ActorName: "renew", Action: "renew_emby_enable_failed",
+			TargetType: "user", TargetID: fmt.Sprintf("%d", userID),
+			Detail: "续费恢复后 Emby 启用同步失败（对账任务将重试）: " + e.Error(),
+		})
+	}
 }
 
 // handleAdminPasswordEmby POST 管理员重置 Emby 密码（跳过原密码校验）。
@@ -274,7 +316,10 @@ func (a *App) handleAdminPasswordEmby(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.dualStorePassword(ctx, r, id, newPw, "password_reset_emby"); err != nil {
-		a.fail(w, r, http.StatusInternalServerError, "面板凭证保存失败")
+		// L11：Emby 已改密但面板双存失败 → 审计不一致并明确提示
+		a.Store.Audit(ctx, auditEvent(r, "password_emby_panel_mismatch", "user", fmt.Sprintf("%d", id),
+			"Emby 密码已重置但面板凭证保存失败（双存事务错误）"))
+		a.fail(w, r, http.StatusInternalServerError, "Emby 密码已修改但面板凭证保存失败，请重试")
 		return
 	}
 	a.okFrag(w, "Emby 密码已重置（面板凭证同步双存）")
@@ -314,12 +359,17 @@ func (a *App) dualStorePassword(ctx context.Context, r *http.Request, userID int
 	if err != nil {
 		return err
 	}
-	return a.Store.InTx(ctx, func(tx pgx.Tx) error {
+	if err := a.Store.InTx(ctx, func(tx pgx.Tx) error {
 		if e := store.SetPasswordDualTx(ctx, tx, userID, hash, enc); e != nil {
 			return e
 		}
 		return store.AuditTx(ctx, tx, auditEvent(r, action, "user", fmt.Sprintf("%d", userID), "管理员密码操作（双存，明文不落存储）"))
-	})
+	}); err != nil {
+		return err
+	}
+	// M12：密码已重置 → 吊销该用户全部会话（旧凭证不得继续有效）
+	a.Sessions.DestroyByUser(models.RoleUser, userID, "")
+	return nil
 }
 
 // handleAdminUsersBatch POST /admin/users/batch 批量操作。
@@ -338,6 +388,7 @@ func (a *App) handleAdminUsersBatch(w http.ResponseWriter, r *http.Request) {
 	quotaStr := formStr(r, "quota", 10)
 
 	var embyTasks []embySyncTask
+	var disabledIDs []int64
 	err := a.Store.InTx(ctx, func(tx pgx.Tx) error {
 		for _, id := range ids {
 			u, e := store.UserByIDTx(ctx, tx, id)
@@ -349,17 +400,24 @@ func (a *App) handleAdminUsersBatch(w http.ResponseWriter, r *http.Request) {
 				if days <= 0 {
 					return fmt.Errorf("批量加时长需要正整数天数")
 				}
-				if _, _, e := store.RenewUserTx(ctx, tx, id, days, SessFrom(ctx).Username, "admin_adjust", "", "批量加时长"); e != nil {
+				_, _, restored, e := store.RenewUserTx(ctx, tx, id, days, SessFrom(ctx).Username, "admin_adjust", "", "批量加时长")
+				if e != nil {
 					return e
+				}
+				if restored {
+					// M2：到期禁用自动恢复 → 同步 Emby 启用
+					embyTasks = append(embyTasks, embySyncTask{embyID: u.EmbyUserID, disable: false, kind: "disable"})
 				}
 			case "disable":
 				u.Status = models.UserDisabled
+				u.DisabledReason = "manual" // H5/M2：批量禁用=手动封禁，续费不自动解封
 				if u.BanNote == "" {
 					u.BanNote = note
 				}
 				if e := store.SaveUserTx(ctx, tx, u); e != nil {
 					return e
 				}
+				disabledIDs = append(disabledIDs, id)
 				embyTasks = append(embyTasks, embySyncTask{embyID: u.EmbyUserID, disable: true, kind: "disable"})
 			case "note":
 				u.Note = note
@@ -419,7 +477,12 @@ func (a *App) handleAdminUsersBatch(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, http.StatusBadRequest, "批量操作失败："+err.Error())
 		return
 	}
-	// Emby 同步（尽力而为）
+	// M12：批量禁用 → 吊销被禁用户全部会话
+	for _, id := range disabledIDs {
+		a.Sessions.DestroyByUser(models.RoleUser, id, "")
+	}
+	// Emby 同步（尽力而为；M16：失败收集并告警，对账任务兜底）
+	var syncFailed []string
 	if cli, e := a.Emby(ctx); e == nil && cli.Configured() {
 		for _, t := range embyTasks {
 			var e error
@@ -430,9 +493,16 @@ func (a *App) handleAdminUsersBatch(w http.ResponseWriter, r *http.Request) {
 			}
 			if e != nil {
 				logErr("batch.emby", e)
+				syncFailed = append(syncFailed, t.embyID)
 			}
 		}
 	}
+	msg := fmt.Sprintf("批量操作完成（%d 个用户）", len(ids))
+	if len(syncFailed) > 0 {
+		a.Store.Audit(ctx, auditEvent(r, "user_batch_emby_sync_failed", "user", fmt.Sprintf("%d个", len(syncFailed)),
+			fmt.Sprintf("批量操作 Emby 同步失败 ids=%v（对账任务会自动重试）", syncFailed)))
+		msg += fmt.Sprintf("（注意：%d 个用户 Emby 同步失败，对账任务会自动重试）", len(syncFailed))
+	}
 	w.Header().Set("HX-Refresh", "true")
-	a.okFrag(w, fmt.Sprintf("批量操作完成（%d 个用户）", len(ids)))
+	a.okFrag(w, msg)
 }

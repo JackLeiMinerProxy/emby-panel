@@ -6,6 +6,7 @@ package tmdb
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -29,7 +30,34 @@ type Client struct {
 
 // New 创建客户端。
 func New(apiKey string) *Client {
-	return &Client{apiKey: strings.TrimSpace(apiKey), hc: &http.Client{Timeout: 15 * time.Second}}
+	return &Client{
+		apiKey: strings.TrimSpace(apiKey),
+		hc: &http.Client{
+			Timeout:       15 * time.Second,
+			CheckRedirect: sameHostRedirect, // L5：拒绝跨主机重定向，防 api_key 外泄
+		},
+	}
+}
+
+// sameHostRedirect 仅允许同主机重定向且最多 5 次（L5）。
+func sameHostRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 {
+		return errors.New("重定向次数过多")
+	}
+	if len(via) > 0 && req.URL.Host != via[0].URL.Host {
+		return errors.New("拒绝跨主机重定向")
+	}
+	return nil
+}
+
+// sanitizeTransportErr 剥离 *url.Error 中的完整 URL（H4）：
+// URL 查询串含 api_key，直接输出会泄露密钥到日志/前端；只保留操作类型与底层原因。
+func sanitizeTransportErr(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return fmt.Errorf("%s: %v", ue.Op, ue.Err)
+	}
+	return err
 }
 
 // Configured 是否已配置 API Key。
@@ -88,7 +116,7 @@ func (c *Client) SearchMulti(ctx context.Context, query string) ([]Item, error) 
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("请求 TMDB 失败: %w", err)
+		return nil, fmt.Errorf("请求 TMDB 失败: %v", sanitizeTransportErr(err))
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))

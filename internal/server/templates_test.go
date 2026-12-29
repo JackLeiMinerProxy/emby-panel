@@ -132,6 +132,7 @@ func TestAllPagesRender(t *testing.T) {
 		data map[string]any
 	}{
 		{"login", nil, map[string]any{}},
+		{"setup", nil, map[string]any{}},
 		{"activate", nil, map[string]any{}},
 		{"error", nil, map[string]any{"Msg": "出错了", "Code": 500}},
 		{"admin_dashboard", adminSess(), map[string]any{
@@ -145,9 +146,11 @@ func TestAllPagesRender(t *testing.T) {
 			"Users": views, "PageInfo": pi,
 			"Filter":    struct{ Query, Status, Whitelist string }{"", "active", ""},
 			"Threshold": 7, "DefaultQuota": 3,
+			"CipherOK": true, "KeyFingerprint": "abcd1234",
 		}},
 		{"admin_user_detail", adminSess(), map[string]any{
 			"U": views[0], "Renewals": renewals, "Threshold": 7, "Presets": models.PresetPackages,
+			"CipherOK": true, "KeyFingerprint": "abcd1234",
 		}},
 		{"admin_sync", adminSess(), map[string]any{"Diffs": sampleDiffs(), "LastSync": time.Time{}, "Msg": ""}},
 		{"admin_import", adminSess(), map[string]any{}},
@@ -229,7 +232,7 @@ func TestAllFragmentsRender(t *testing.T) {
 				{Line: 3, EmbyUserID: "e2", Username: "失败行", Errors: []string{"到期时间格式非法"}, Action: "update"},
 			},
 			"Token": "tok", "SyncEmby": true, "Conflict": "skip", "FailMode": "skip",
-			"Filename": "test.csv", "CSRF": "csrf-test",
+			"Filename": "test.csv", "CSRF": "csrf-test", "ConflictWarning": "",
 		},
 		"import_report": map[string]any{
 			"Results": []models.ImportResult{

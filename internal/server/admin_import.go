@@ -1,12 +1,16 @@
 package server
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -70,8 +74,22 @@ func (a *App) handleImportPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
-
-	records, err := csvutil.ReadAll(file)
+	// L19：扩展名必须 .csv（大小写不敏感）；内容必须合法 UTF-8。
+	// Content-Type 不强校验（浏览器差异大），以扩展名+内容编码为准。
+	if strings.ToLower(filepath.Ext(hdr.Filename)) != ".csv" {
+		a.fail(w, r, http.StatusBadRequest, "仅支持 .csv 文件")
+		return
+	}
+	data, err := io.ReadAll(file) // MaxBytesReader 已限制 5MB
+	if err != nil {
+		a.fail(w, r, http.StatusBadRequest, "文件过大或读取失败（上限 5MB）")
+		return
+	}
+	if !utf8.Valid(data) {
+		a.fail(w, r, http.StatusBadRequest, "文件编码必须是 UTF-8（Excel 请另存为 CSV UTF-8）")
+		return
+	}
+	records, err := csvutil.ReadAll(bytes.NewReader(data))
 	if err != nil {
 		a.fail(w, r, http.StatusBadRequest, "CSV 解析失败："+err.Error())
 		return
@@ -138,9 +156,15 @@ func (a *App) handleImportPreview(w http.ResponseWriter, r *http.Request) {
 	cleanupImportSessions()
 	a.Store.Audit(ctx, auditEvent(r, "import_preview", "import", token,
 		fmt.Sprintf("导入预览 file=%s rows=%d sync_emby=%v", hdr.Filename, len(rows), syncEmby)))
+	// M7：冲突策略对 Emby 的修改在入库前执行、不随导入回滚 → 明确警告
+	conflictWarning := ""
+	if syncEmby && conflict != "skip" {
+		conflictWarning = "冲突策略对已存在 Emby 用户的密码/Policy 修改在入库前执行，不随导入回滚恢复。"
+	}
 	a.renderFrag(w, "import_preview", map[string]any{
 		"Rows": rows, "Token": token, "SyncEmby": syncEmby, "Conflict": conflict,
 		"FailMode": failMode, "Filename": hdr.Filename, "CSRF": SessFrom(ctx).CSRF,
+		"ConflictWarning": conflictWarning,
 	})
 }
 
@@ -233,6 +257,27 @@ type importPlan struct {
 	skipReason  string
 }
 
+// mergeImportedPassword 导入凭证合并（H2）：
+// 纯哈希分支只写 local_password_hash，绝不用空串覆盖存量 encrypted_password；
+// 明文分支 hash/enc 均非空，双存覆盖。
+func mergeImportedPassword(u *models.User, hash, enc string) {
+	if hash != "" {
+		u.LocalPasswordHash = hash
+	}
+	if enc != "" {
+		u.EncryptedPassword = enc
+	}
+}
+
+// defaultImportUsername 缺省用户名（M5）：短 EmbyID 取实际长度，不越界。
+func defaultImportUsername(embyID string) string {
+	n := len(embyID)
+	if n > 8 {
+		n = 8
+	}
+	return "user-" + embyID[:n]
+}
+
 // handleImportCommit POST /admin/import/commit 确认入库。
 // 事务策略：rollback=单事务全部行，任一失败整体回滚；skip=逐行事务，失败行记录跳过。
 func (a *App) handleImportCommit(w http.ResponseWriter, r *http.Request) {
@@ -269,6 +314,27 @@ func (a *App) handleImportCommit(w http.ResponseWriter, r *http.Request) {
 
 	results := make([]models.ImportResult, 0, len(is.Rows))
 	plans := make([]importPlan, 0, len(is.Rows))
+	// L7：明文密码用完即清（defer 保证任何返回路径都执行，缩短内存驻留）
+	defer func() {
+		for i := range is.Rows {
+			is.Rows[i].PlainPassword = ""
+		}
+		for i := range plans {
+			plans[i].row.PlainPassword = ""
+		}
+	}()
+
+	// M8：同步 Emby 时读取模板用户流限，作为新建用户并发配额缺省值
+	tplStream := 0
+	if is.SyncEmby && bc.EmbyTemplateUserID != "" {
+		if tpl, e := cli.GetUser(ctx, bc.EmbyTemplateUserID); e == nil {
+			tplStream = tpl.MaxStream()
+		} else {
+			logErr("import.template", e) // 读取失败按 0（不限）处理
+		}
+	}
+	// M6：本次在 Emby 新建的用户 ID（回滚/失败时补偿删除，防孤儿账号）
+	var createdEmby []string
 
 	// 阶段一：校验失败行直接记录；有效行准备 Emby 侧操作与凭证
 	for _, row := range is.Rows {
@@ -324,7 +390,7 @@ func (a *App) handleImportCommit(w http.ResponseWriter, r *http.Request) {
 				results = append(results, res)
 				continue
 			}
-			stream := 0
+			stream := tplStream // M8：缺省继承模板流限，row 有值才覆盖
 			if row.MaxStream != "" {
 				stream, _ = strconv.Atoi(row.MaxStream)
 			}
@@ -340,12 +406,17 @@ func (a *App) handleImportCommit(w http.ResponseWriter, r *http.Request) {
 						results = append(results, res)
 						continue
 					}
+					// M7：冲突修改已执行且不随回滚恢复 → 审计
+					a.Store.Audit(ctx, auditEvent(r, "import_emby_conflict", "user", exist.ID,
+						fmt.Sprintf("导入冲突策略 overwrite_policy 已修改 Emby 用户 Policy（不随导入回滚）line=%d", row.Line)))
 				case "reset_password":
 					if e := cli.SetPassword(ctx, exist.ID, row.PlainPassword); e != nil {
 						res.Status, res.Reason = "failed", "重置 Emby 密码失败"
 						results = append(results, res)
 						continue
 					}
+					a.Store.Audit(ctx, auditEvent(r, "import_emby_conflict", "user", exist.ID,
+						fmt.Sprintf("导入冲突策略 reset_password 已重置 Emby 用户密码（不随导入回滚）line=%d", row.Line)))
 				}
 				plan.embyID = exist.ID
 			} else {
@@ -356,12 +427,21 @@ func (a *App) handleImportCommit(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				plan.embyID, plan.embyCreated = id, true
+				createdEmby = append(createdEmby, id)
+				// M6：设密/复制策略失败 → 就地删除刚建用户，防孤儿账号。
+				// 已补偿的 ID 仍留在 createdEmby：整体回滚时重复删除幂等（404 仅记日志）。
 				if e := cli.SetPassword(ctx, id, row.PlainPassword); e != nil {
+					if de := cli.DeleteUser(ctx, id); de != nil {
+						logErr("import.cleanup", de)
+					}
 					res.Status, res.Reason = "failed", "Emby 设置密码失败"
 					results = append(results, res)
 					continue
 				}
 				if e := cli.ApplyTemplatePolicy(ctx, bc.EmbyTemplateUserID, id, stream); e != nil {
+					if de := cli.DeleteUser(ctx, id); de != nil {
+						logErr("import.cleanup", de)
+					}
 					res.Status, res.Reason = "failed", "复制模板权限失败"
 					results = append(results, res)
 					continue
@@ -407,11 +487,13 @@ func (a *App) handleImportCommit(w http.ResponseWriter, r *http.Request) {
 			}
 			if row.Status != "" {
 				u.Status = row.Status
+				if row.Status == models.UserDisabled {
+					u.DisabledReason = "manual"
+				} else if row.Status == models.UserActive {
+					u.DisabledReason = ""
+				}
 			}
-			if p.hash != "" {
-				u.LocalPasswordHash = p.hash
-				u.EncryptedPassword = p.enc // 纯哈希分支 enc=""（例外允许）
-			}
+			mergeImportedPassword(u, p.hash, p.enc) // H2：纯哈希保留存量密文
 			if p.embyID != "" {
 				u.EmbyUserID = p.embyID
 			}
@@ -427,7 +509,7 @@ func (a *App) handleImportCommit(w http.ResponseWriter, r *http.Request) {
 			LocalPasswordHash: p.hash, EncryptedPassword: p.enc, Note: row.Note,
 		}
 		if u.Username == "" {
-			u.Username = "user-" + p.embyID[:8]
+			u.Username = defaultImportUsername(p.embyID) // M5：短 ID 安全截取
 		}
 		if row.ExpireAt != "" {
 			t, _ := parseDateFlexible(row.ExpireAt)
@@ -436,8 +518,11 @@ func (a *App) handleImportCommit(w http.ResponseWriter, r *http.Request) {
 		if row.IsWhitelist != "" {
 			u.IsWhitelist = parseBoolText(row.IsWhitelist)
 		}
+		// M8：row 有值用 row；否则同步 Emby 时继承模板流限；否则 0（不限）
 		if row.MaxStream != "" {
 			u.MaxStream, _ = strconv.Atoi(row.MaxStream)
+		} else if is.SyncEmby {
+			u.MaxStream = tplStream
 		}
 		if row.Quota != "" {
 			q, _ := strconv.Atoi(row.Quota)
@@ -448,6 +533,9 @@ func (a *App) handleImportCommit(w http.ResponseWriter, r *http.Request) {
 		}
 		if row.Status != "" {
 			u.Status = row.Status
+			if row.Status == models.UserDisabled {
+				u.DisabledReason = "manual"
+			}
 		}
 		nid, e := store.CreateUserTx(ctx, tx, u)
 		if e != nil {
@@ -494,6 +582,12 @@ func (a *App) handleImportCommit(w http.ResponseWriter, r *http.Request) {
 			res := models.ImportResult{Line: p.row.Line, EmbyUserID: p.row.EmbyUserID, Username: p.row.Username}
 			if err != nil {
 				res.Status, res.Reason = "failed", err.Error()
+				// M6：单行入库失败 → 补偿删除本次为该行新建的 Emby 用户
+				if p.embyCreated && cli.Configured() {
+					if de := cli.DeleteUser(ctx, p.embyID); de != nil {
+						logErr("import.cleanup", de)
+					}
+				}
 			} else {
 				res.Status, res.Reason = "success", p.skipReason
 			}
@@ -501,23 +595,13 @@ func (a *App) handleImportCommit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 回滚时清理本次在 Emby 新建的用户，避免残留
+	// 回滚时清理本次在 Emby 新建的全部用户（含设密失败已就地补偿者，删除失败仅记日志）
 	if rollbackAll && cli.Configured() {
-		for _, p := range plans {
-			if p.embyCreated {
-				if e := cli.DeleteUser(ctx, p.embyID); e != nil {
-					logErr("import.cleanup", e)
-				}
+		for _, id := range createdEmby {
+			if e := cli.DeleteUser(ctx, id); e != nil {
+				logErr("import.cleanup", e)
 			}
 		}
-	}
-
-	// 明文密码用完即清（缩短内存驻留时间）
-	for i := range is.Rows {
-		is.Rows[i].PlainPassword = ""
-	}
-	for i := range plans {
-		plans[i].row.PlainPassword = ""
 	}
 
 	batchID, err := a.Store.CreateImportBatch(ctx, store.ImportBatchMeta{

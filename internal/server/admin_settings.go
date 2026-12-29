@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -116,6 +118,15 @@ func (a *App) handleAdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, http.StatusBadRequest, "数值超出合理范围")
 		return
 	}
+	// L6：Webhook URL 仅允许 http/https（留空=关闭钩子）
+	webhookURL := formStr(r, "webhook_url", 300)
+	if webhookURL != "" {
+		u, err := url.Parse(webhookURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			a.fail(w, r, http.StatusBadRequest, "Webhook URL 必须是合法的 http/https 地址")
+			return
+		}
+	}
 	// CSV 字段映射 JSON 校验
 	csvMap := formStr(r, "csv_field_map", 2000)
 	if csvMap != "" {
@@ -128,7 +139,7 @@ func (a *App) handleAdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 	sets := map[string]string{
 		"emby_url":                      strings.TrimRight(formStr(r, "emby_url", 300), "/"),
 		"emby_template_user_id":         formStr(r, "emby_template_user_id", 64),
-		"webhook_url":                   formStr(r, "webhook_url", 300),
+		"webhook_url":                   webhookURL,
 		"monthly_default_quota":         strconv.Itoa(monthly),
 		"first_gift_quota":              strconv.Itoa(gift),
 		"expiry_threshold_days":         strconv.Itoa(threshold),
@@ -152,6 +163,8 @@ func (a *App) handleAdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.Limiter.SetRate(rate)
+	// M18：会话时长热更新，保存后立即生效（已有会话按创建时 TTL 到期）
+	a.Sessions.SetTTL(time.Duration(ttl) * time.Hour)
 	a.Store.Audit(ctx, auditEvent(r, "settings_update", "system", "",
 		fmt.Sprintf("系统配置更新：月度额度=%d 首次赠送=%d 时效阈值=%d 检测周期=%d分钟 限流=%d/分钟",
 			monthly, gift, threshold, interval, rate)))
@@ -173,7 +186,7 @@ func (a *App) handleAdminAudit(w http.ResponseWriter, r *http.Request) {
 	}
 	a.renderPage(w, r, "admin_audit", map[string]any{
 		"Logs": rows, "PageInfo": NewPageInfo(page, size, total,
-			"/admin/audit?action="+action+"&actor_type="+actorType),
+			"/admin/audit?action="+url.QueryEscape(action)+"&actor_type="+url.QueryEscape(actorType)),
 		"Action": action, "ActorType": actorType,
 	})
 }
@@ -185,12 +198,9 @@ func (a *App) handleAdminSelfPassword(w http.ResponseWriter, r *http.Request) {
 	sess := SessFrom(ctx)
 	oldPW := r.FormValue("old_password")
 	newPW := r.FormValue("new_password")
-	// bcrypt 只使用前 72 字节，与登录校验保持一致的截断策略。
+	// 旧密码按 bcrypt 72 字节语义比对；新密码超长直接拒绝（L10），不再静默截断。
 	if len(oldPW) > 72 {
 		oldPW = oldPW[:72]
-	}
-	if len(newPW) > 72 {
-		newPW = newPW[:72]
 	}
 	adm, err := a.Store.AdminByID(ctx, sess.ID)
 	if err != nil {
@@ -217,5 +227,7 @@ func (a *App) handleAdminSelfPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	a.Store.Audit(ctx, auditEvent(r, "admin_password_change", "admin", fmt.Sprintf("%d", sess.ID),
 		"管理员修改自身密码"))
-	a.okFrag(w, "管理员密码已更新，下次登录请使用新密码")
+	// M12：改密后吊销该管理员其余全部会话（保留当前会话）
+	a.Sessions.DestroyByUser(models.RoleAdmin, sess.ID, sess.Token)
+	a.okFrag(w, "管理员密码已更新，其他设备的登录已失效，下次登录请使用新密码")
 }

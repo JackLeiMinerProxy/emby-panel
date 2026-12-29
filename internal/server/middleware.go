@@ -6,6 +6,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -127,7 +128,7 @@ func SecurityHeaders(next http.Handler) http.Handler {
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		h.Set("Content-Security-Policy",
 			"default-src 'self'; "+
-				"script-src 'self' https://cdn.jsdelivr.net 'unsafe-inline'; "+
+				"script-src 'self' https://cdn.jsdelivr.net; "+
 				"style-src 'self' https://cdn.jsdelivr.net 'unsafe-inline'; "+
 				"img-src 'self' https://image.tmdb.org data:; "+
 				"connect-src 'self'; "+
@@ -271,9 +272,22 @@ func auditEvent(r *http.Request, action, targetType, targetID, detail string) mo
 	return e
 }
 
-// logErr 统一错误日志（不含敏感数据）。
+// hstsHeader 仅在启用 Secure Cookie（HTTPS 部署）时追加 HSTS 头（L14）。
+// HTTP 部署不得发送 HSTS，否则浏览器会强制升级导致站点不可用。
+func hstsHeader(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// sensitiveRe 匹配错误信息中可能携带的密钥参数（TMDB api_key 查询串、Emby Token 头等）。
+var sensitiveRe = regexp.MustCompile(`(?i)(api_key|api-key|apikey|X-Emby-Token)(=|:\s*)[^&\s"']+`)
+
+// logErr 统一错误日志：先剥离 URL 中的密钥参数再输出（H4），避免密钥进入日志。
 func logErr(where string, err error) {
 	if err != nil {
-		log.Printf("[%s] %v", where, err)
+		msg := sensitiveRe.ReplaceAllString(err.Error(), "$1$2***")
+		log.Printf("[%s] %s", where, msg)
 	}
 }

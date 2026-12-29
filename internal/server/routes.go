@@ -25,6 +25,10 @@ func (a *App) Routes() http.Handler {
 	mux.Handle("POST /logout", a.RequireRoleAny(a.handleLogout))
 	mux.HandleFunc("GET /avatar/{id}", a.handleAvatar)
 
+	// ---- 初始化引导（管理员表为空时开放；已初始化后 /setup 返回 404）----
+	mux.HandleFunc("GET /setup", a.handleSetupPage)
+	mux.Handle("POST /setup", a.RateLimit("setup", a.handleSetupSubmit))
+
 	// ---- 管理员 ----
 	admin := func(h http.HandlerFunc) http.Handler { return a.RequireRole("admin", h) }
 	mux.Handle("GET /admin", admin(a.handleAdminDashboard))
@@ -85,11 +89,15 @@ func (a *App) Routes() http.Handler {
 	mux.Handle("GET /announcements/pending", a.RequireRoleAny(a.handleAnnouncementsPending))
 	mux.Handle("POST /announcements/read", a.RateLimit("annread", a.RequireRoleAny(a.handleAnnouncementRead)))
 
-	// 全局中间件链：安全头 → 会话解析 → CSRF → 路由
+	// 全局中间件链：安全头 → 初始化门禁 → 会话解析 → CSRF → 路由
 	var h http.Handler = mux
 	h = a.CSRF(h)
 	h = a.WithSession(h)
+	h = a.SetupGate(h)
 	h = SecurityHeaders(h)
+	if a.Cfg.SecureCookie {
+		h = hstsHeader(h) // L14：仅 HTTPS 部署（启用 Secure Cookie）时发送 HSTS
+	}
 	return h
 }
 
