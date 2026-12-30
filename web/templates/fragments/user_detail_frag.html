@@ -129,7 +129,7 @@
             <td class="small">{{.Note}}</td>
           </tr>
           {{else}}
-          <tr><td colspan="8" class="text-muted">暂无记录</td></tr>
+          <tr><td colspan="8">{{template "empty_state" "暂无记录"}}</td></tr>
           {{end}}
         </tbody>
       </table>

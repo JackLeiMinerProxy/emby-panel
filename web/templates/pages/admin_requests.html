@@ -18,7 +18,7 @@
 <div id="req-msg"></div>
 
 <div class="table-responsive">
-  <table class="table table-hover align-middle">
+  <table class="table table-hover align-middle requests-table">
     <thead>
       <tr><th>影片</th><th>提交用户</th><th>类型 / TMDB</th><th>状态</th><th>占用额度</th><th>提交时间</th><th>管理员备注</th><th style="min-width:14rem">操作</th></tr>
     </thead>
@@ -57,7 +57,7 @@
         </td>
       </tr>
       {{else}}
-      <tr><td colspan="8" class="text-muted">暂无求片记录</td></tr>
+      <tr><td colspan="8">{{template "empty_state" "暂无求片记录"}}</td></tr>
       {{end}}
     </tbody>
   </table>

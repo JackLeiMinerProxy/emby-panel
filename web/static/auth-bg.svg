@@ -24,12 +24,25 @@
     </linearGradient>
   </defs>
   <rect width="1600" height="900" fill="url(#sky)"/>
-  <circle cx="1150" cy="300" r="280" fill="url(#glow)"/>
+  <g fill="#dce8f6">
+    <circle cx="560" cy="90" r="2.4"><animate attributeName="opacity" values=".45;1;.45" dur="5s" repeatCount="indefinite"/></circle>
+    <circle cx="680" cy="160" r="1.8"><animate attributeName="opacity" values=".9;.4;.9" dur="7s" repeatCount="indefinite"/></circle>
+    <circle cx="790" cy="70" r="3"><animate attributeName="opacity" values=".4;1;.4" dur="6s" repeatCount="indefinite"/></circle>
+    <circle cx="880" cy="140" r="2.2"><animate attributeName="opacity" values=".35;.95;.35" dur="8s" repeatCount="indefinite"/></circle>
+    <circle cx="970" cy="95" r="2.6"><animate attributeName="opacity" values=".85;.4;.85" dur="5.5s" repeatCount="indefinite"/></circle>
+    <circle cx="1040" cy="185" r="1.9"><animate attributeName="opacity" values=".4;.9;.4" dur="7.5s" repeatCount="indefinite"/></circle>
+  </g>
+  <circle cx="1150" cy="300" r="280" fill="url(#glow)">
+    <animate attributeName="opacity" values=".75;1;.75" dur="9s" repeatCount="indefinite"/>
+  </circle>
   <path d="M0 520 L260 380 L520 500 L820 340 L1120 500 L1380 400 L1600 520 V900 H0 Z" fill="url(#m1)" opacity=".8"/>
   <path d="M0 640 L300 520 L640 640 L980 500 L1300 640 L1600 560 V900 H0 Z" fill="url(#m2)" opacity=".92"/>
   <path d="M0 760 C400 720 1200 720 1600 760 V900 H0 Z" fill="url(#field)"/>
-  <path d="M0 700 C400 680 1200 690 1600 700" fill="none" stroke="#9fc0dd" stroke-width="6" opacity=".35"/>
-  <path d="M0 745 C420 725 1180 735 1600 745" fill="none" stroke="#7fa8cc" stroke-width="6" opacity=".3"/>
-  <path d="M0 795 C400 775 1200 785 1600 795" fill="none" stroke="#5d87b0" stroke-width="6" opacity=".3"/>
+  <g>
+    <animateTransform attributeName="transform" type="translate" values="0 0; 46 0; 0 0" dur="26s" repeatCount="indefinite"/>
+    <path d="M0 700 C400 680 1200 690 1600 700" fill="none" stroke="#9fc0dd" stroke-width="6" opacity=".35"/>
+    <path d="M0 745 C420 725 1180 735 1600 745" fill="none" stroke="#7fa8cc" stroke-width="6" opacity=".3"/>
+    <path d="M0 795 C400 775 1200 785 1600 795" fill="none" stroke="#5d87b0" stroke-width="6" opacity=".3"/>
+  </g>
   <rect width="1600" height="900" fill="#0a1220" opacity=".18"/>
 </svg>

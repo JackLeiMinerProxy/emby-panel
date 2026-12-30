@@ -103,7 +103,7 @@
                 <td class="small">{{fmtTime .CreatedAt}}</td>
               </tr>
               {{else}}
-              <tr><td colspan="4" class="text-muted">还没有求片记录</td></tr>
+              <tr><td colspan="4">{{template "empty_state" "还没有求片记录"}}</td></tr>
               {{end}}
             </tbody>
           </table>
@@ -127,7 +127,7 @@
                 <td class="small note-clamp">{{.Note}}</td>
               </tr>
               {{else}}
-              <tr><td colspan="5" class="text-muted">暂无记录</td></tr>
+              <tr><td colspan="5">{{template "empty_state" "暂无记录"}}</td></tr>
               {{end}}
             </tbody>
           </table>

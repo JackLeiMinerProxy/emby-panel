@@ -192,4 +192,37 @@
       if (exact || prefix) a.classList.add("active");
     });
   })();
+
+  /* ---- 精致化：htmx 顶部加载指示条（并发请求计数） ---- */
+  (function () {
+    var bar = document.createElement("div");
+    bar.id = "htmx-bar";
+    document.body.appendChild(bar);
+    var pending = 0;
+    var timer = null;
+    document.body.addEventListener("htmx:beforeRequest", function () {
+      pending += 1;
+      if (timer) { clearTimeout(timer); timer = null; }
+      bar.classList.remove("done");
+      bar.classList.add("on");
+    });
+    document.body.addEventListener("htmx:afterRequest", function () {
+      pending = Math.max(0, pending - 1);
+      if (pending > 0) return;
+      bar.classList.add("done");
+      timer = setTimeout(function () {
+        bar.classList.remove("on", "done");
+        timer = null;
+      }, 380);
+    });
+  })();
+
+  /* ---- 精致化：顶栏滚动后加浅阴影 ---- */
+  (function () {
+    var tb = document.querySelector(".app-topbar") || document.querySelector(".guest-nav");
+    if (!tb) return;
+    function onScroll() { tb.classList.toggle("scrolled", window.scrollY > 4); }
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+  })();
 })();

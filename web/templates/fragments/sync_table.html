@@ -32,7 +32,7 @@
           <td class="small">{{.Changes}}</td>
         </tr>
         {{else}}
-        <tr><td colspan="5" class="text-muted">暂无未处理差异。</td></tr>
+        <tr><td colspan="5">{{template "empty_state" "暂无未处理差异。"}}</td></tr>
         {{end}}
       </tbody>
     </table>

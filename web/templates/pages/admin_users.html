@@ -114,7 +114,7 @@
           <td><a class="btn btn-sm btn-outline-primary" href="/admin/users/{{.ID}}">详情</a></td>
         </tr>
         {{else}}
-        <tr><td colspan="11" class="text-muted">暂无用户。可通过「同步差异」合并 Emby 用户，或「迁移导入」批量入库。</td></tr>
+        <tr><td colspan="11">{{template "empty_state" "暂无用户。可通过「同步差异」合并 Emby 用户，或「迁移导入」批量入库。"}}</td></tr>
         {{end}}
       </tbody>
     </table>

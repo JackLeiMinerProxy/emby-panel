@@ -169,6 +169,7 @@ body.auth-bg { background: #0d1728 url("/static/auth-bg.svg") center / cover no-
 .import-preview-scroll { max-height: 60vh; overflow: auto; }
 .table td, .table th { word-break: break-word; }
 .users-table { min-width: 900px; }
+.requests-table { min-width: 820px; }
 .font-monospace { letter-spacing: .02em; }
 
 /* ---- 响应式 ---- */
@@ -176,6 +177,8 @@ body.auth-bg { background: #0d1728 url("/static/auth-bg.svg") center / cover no-
   .app-sidebar { position: fixed; left: 0; top: 0; bottom: 0; height: 100dvh; transform: translateX(-100%); transition: transform .2s ease; box-shadow: 0 0 40px rgba(16, 24, 40, .2); }
   body.sidebar-open .app-sidebar { transform: none; }
   .app-content { padding: 1rem .9rem 2rem; }
+  /* 窄屏横滚表格内的空状态左对齐，保证插画可见 */
+  .table-responsive .empty-state { text-align: left; padding: 1.6rem 1.2rem; max-width: calc(100vw - 4.5rem); }
 }
 @media (min-width: 992px) {
   .sidebar-toggle { display: none; }
@@ -186,4 +189,62 @@ body.auth-bg { background: #0d1728 url("/static/auth-bg.svg") center / cover no-
   .poster-card { width: 60px; height: 90px; }
   h1.h3 { font-size: 1.25rem; }
   .auth-card { padding: 1.6rem 1.2rem 1.2rem; }
+}
+
+/* ---- 精致化：过渡 / 悬停反馈 / 空状态 / 加载指示 ---- */
+.btn, .side-link, .form-control, .form-select, .page-link, .dropdown-item,
+.poster-card, .poster-thumb, .avatar-chip {
+  transition: background-color .18s ease, color .18s ease, border-color .18s ease,
+              box-shadow .18s ease, transform .18s ease;
+}
+.btn:active { transform: translateY(1px); }
+.btn-primary:hover, .btn-soft:hover { box-shadow: 0 4px 14px var(--ring); }
+.card { transition: box-shadow .2s ease, transform .2s ease; }
+.stat-card:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(16, 24, 40, .08); }
+.stat-icon { transition: transform .2s ease; }
+.stat-card:hover .stat-icon { transform: scale(1.06); }
+.side-link svg { transition: color .18s ease; }
+.side-link:hover svg { color: var(--brand); }
+.table-hover > tbody > tr { transition: background-color .15s ease; }
+.poster-card:hover, .poster-thumb:hover { transform: scale(1.05); }
+.app-topbar.scrolled, .guest-nav.scrolled { box-shadow: 0 4px 16px rgba(16, 24, 40, .06); }
+#nav-msg:not(:empty) { animation: rise .3s ease both; }
+.auth-card { animation: rise .45s ease both; }
+@keyframes rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+/* htmx 请求中的元素轻度置灰并防重复点击 */
+.htmx-request { opacity: .65; pointer-events: none; }
+/* 顶部加载指示条（由 app.js 控制 on/done） */
+#htmx-bar {
+  position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 2000;
+  background: linear-gradient(90deg, var(--brand), #7db2f7);
+  transform: scaleX(0); transform-origin: 0 50%; opacity: 0;
+  transition: transform .35s ease, opacity .3s ease; pointer-events: none;
+}
+#htmx-bar.on { transform: scaleX(.72); opacity: 1; }
+#htmx-bar.done { transform: scaleX(1); opacity: 0; }
+/* 空状态插画 */
+.empty-state { padding: 2.4rem 1rem; text-align: center; color: var(--muted); }
+.empty-state svg { color: #b9c4d2; margin-bottom: .6rem; }
+.empty-state .empty-text { margin: 0; font-size: .88rem; }
+.empty-state.empty-sm { padding: 1.2rem .5rem; }
+.empty-state.empty-sm svg { width: 44px; height: 44px; }
+/* 细滚动条 */
+.app-sidebar::-webkit-scrollbar, .announce-modal .modal-body::-webkit-scrollbar,
+.import-preview-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+.app-sidebar::-webkit-scrollbar-thumb, .announce-modal .modal-body::-webkit-scrollbar-thumb,
+.import-preview-scroll::-webkit-scrollbar-thumb { background: #d7dde5; border-radius: 8px; }
+.app-sidebar::-webkit-scrollbar-thumb:hover, .announce-modal .modal-body::-webkit-scrollbar-thumb:hover,
+.import-preview-scroll::-webkit-scrollbar-thumb:hover { background: #c3ccd6; }
+.app-sidebar::-webkit-scrollbar-track, .announce-modal .modal-body::-webkit-scrollbar-track,
+.import-preview-scroll::-webkit-scrollbar-track { background: transparent; }
+/* 尊重系统「减弱动态效果」设置 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important; scroll-behavior: auto !important;
+  }
+  #htmx-bar { transition: none; }
 }

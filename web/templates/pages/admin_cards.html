@@ -84,7 +84,7 @@
               <td class="small">{{fmtTime .CreatedAt}}</td>
             </tr>
             {{else}}
-            <tr><td colspan="7" class="text-muted">暂无卡密</td></tr>
+            <tr><td colspan="7">{{template "empty_state" "暂无卡密"}}</td></tr>
             {{end}}
           </tbody>
         </table>
