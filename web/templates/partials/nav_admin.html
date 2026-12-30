@@ -1,29 +1,29 @@
 {{define "nav_admin"}}
-<nav class="navbar navbar-expand-lg navbar-dark bg-dark mb-4">
-  <div class="container-fluid px-3">
-    <a class="navbar-brand" href="/admin">Emby 管理后台</a>
-    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#adminNav" aria-label="切换导航">
-      <span class="navbar-toggler-icon"></span>
-    </button>
-    <div class="collapse navbar-collapse" id="adminNav">
-      <ul class="navbar-nav me-auto">
-        <li class="nav-item"><a class="nav-link" href="/admin">仪表盘</a></li>
-        <li class="nav-item"><a class="nav-link" href="/admin/users">用户管理</a></li>
-        <li class="nav-item"><a class="nav-link" href="/admin/sync">同步差异</a></li>
-        <li class="nav-item"><a class="nav-link" href="/admin/import">迁移导入</a></li>
-        <li class="nav-item"><a class="nav-link" href="/admin/cards">卡密管理</a></li>
-        <li class="nav-item"><a class="nav-link" href="/admin/requests">求片管理</a></li>
-        <li class="nav-item"><a class="nav-link" href="/admin/announcements">公告配置</a></li>
-        <li class="nav-item"><a class="nav-link" href="/admin/settings">系统设置</a></li>
-        <li class="nav-item"><a class="nav-link" href="/admin/audit">审计日志</a></li>
-      </ul>
-      <span class="navbar-text me-3 small">{{.Sess.Username}}</span>
-      <form method="post" action="/logout" class="d-inline">
-        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <button class="btn btn-outline-light btn-sm" hx-post="/logout" hx-target="#nav-msg">退出</button>
-      </form>
-      <span id="nav-msg"></span>
-    </div>
+<aside class="app-sidebar" id="appSidebar">
+  <a class="side-brand" href="/admin">
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="m10 9 5 3-5 3z"/></svg>
+    Emby 管理后台
+  </a>
+  <div class="side-group">概览</div>
+  <a class="side-link" href="/admin"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>仪表盘</a>
+  <div class="side-group">用户与迁移</div>
+  <a class="side-link" href="/admin/users"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 8.75"/></svg>用户管理</a>
+  <a class="side-link" href="/admin/sync"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>同步差异</a>
+  <a class="side-link" href="/admin/import"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>迁移导入</a>
+  <div class="side-group">运营</div>
+  <a class="side-link" href="/admin/cards"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a2 2 0 0 0 0 6v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-6z"/><path d="M13 5v2"/><path d="M13 11v2"/><path d="M13 17v2"/></svg>卡密管理</a>
+  <a class="side-link" href="/admin/requests"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18"/><path d="M17 3v18"/><path d="M3 12h18"/></svg>求片管理</a>
+  <a class="side-link" href="/admin/announcements"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 11 18-5v12L3 13z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>公告配置</a>
+  <div class="side-group">系统</div>
+  <a class="side-link" href="/admin/settings"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M1 14h6"/><path d="M9 8h6"/><path d="M17 16h6"/></svg>系统设置</a>
+  <a class="side-link" href="/admin/audit"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>审计日志</a>
+  <div class="side-foot">
+    <span class="avatar-chip">{{printf "%.1s" .Sess.Username}}</span>
+    <span class="side-user">{{.Sess.Username}}</span>
+    <form method="post" action="/logout">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <button class="btn btn-soft btn-sm" hx-post="/logout" hx-target="#nav-msg">退出</button>
+    </form>
   </div>
-</nav>
+</aside>
 {{end}}

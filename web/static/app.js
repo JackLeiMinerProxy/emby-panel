@@ -157,4 +157,39 @@
       }
     }
   });
+
+  /* ---- 移动端侧栏抽屉（桌面侧栏常显，小屏按钮开合） ---- */
+  document.body.addEventListener("click", function (evt) {
+    var t = evt.target;
+    if (t.closest && t.closest(".sidebar-toggle")) {
+      document.body.classList.add("sidebar-open");
+      var bd = document.querySelector(".sidebar-backdrop");
+      if (bd) bd.classList.remove("d-none");
+      return;
+    }
+    if (t.classList && t.classList.contains("sidebar-backdrop")) {
+      document.body.classList.remove("sidebar-open");
+      t.classList.add("d-none");
+    }
+  });
+
+  /* ---- 认证页密码显示/隐藏 ---- */
+  document.body.addEventListener("click", function (evt) {
+    var btn = evt.target.closest ? evt.target.closest("[data-toggle-password]") : null;
+    if (!btn) return;
+    var input = document.getElementById(btn.getAttribute("data-toggle-password"));
+    if (input) input.type = input.type === "password" ? "text" : "password";
+  });
+
+  /* ---- 侧栏当前页高亮（按路径匹配，整页导航时生效） ---- */
+  (function () {
+    var path = window.location.pathname;
+    document.querySelectorAll(".side-link").forEach(function (a) {
+      var href = a.getAttribute("href");
+      if (!href) return;
+      var exact = path === href;
+      var prefix = href !== "/admin" && href !== "/me" && path.indexOf(href + "/") === 0;
+      if (exact || prefix) a.classList.add("active");
+    });
+  })();
 })();
