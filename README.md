@@ -44,7 +44,32 @@
 | 兑换时长 | 一律以数据库 `valid_days` 为准，不信任前端 |
 | 到期禁用 | `disabled_reason=expired` 的用户可「恢复模式」登录（仅兑换续费），续费后自动恢复 active 并同步 Emby |
 
-## 快速开始
+## 一键安装/升级（Ubuntu 推荐）
+
+仓库根目录提供 `install.sh`：自动安装依赖与 Go 工具链、拉取源码编译、创建专用用户 `embypanel`、配置 systemd 服务并启动，全程无需手动配置。
+
+```bash
+# 全新安装（服务器上执行；需 sudo）
+git clone https://github.com/JackLeiMinerProxy/emby-panel.git
+cd emby-panel && sudo bash install.sh
+
+# 或下载单个脚本直接运行（无需克隆仓库）
+curl -fsSL -o install.sh https://raw.githubusercontent.com/JackLeiMinerProxy/emby-panel/main/install.sh
+sudo bash install.sh
+
+# 已安装时：再次运行会询问是否升级；或直接升级
+sudo bash install.sh --upgrade
+
+# 非交互模式（自动确认全部提示）
+sudo bash install.sh --yes
+```
+
+- **升级只替换二进制**：先编译再停服替换，失败自动回滚旧版本；数据目录 `/opt/emby-panel/data` 绝不触碰，主密钥不重新打印。
+- 可选参数：`--repo URL`（自定义仓库）、`--branch 分支`、`--listen 地址:端口`（默认 `0.0.0.0:4444`）。
+- 在解压的源码目录内运行则直接使用本地源码，不联网克隆；网络受限可先 `export https_proxy=http://127.0.0.1:7890`。
+- 安装完成后按提示保存首次打印的主密钥，浏览器访问 `http://服务器IP:4444` 进入 `/setup` 创建首位管理员。
+
+## 快速开始（手动部署）
 
 ```bash
 # 1. 获取二进制（Ubuntu 服务器建议非 root 专用账户运行）
@@ -138,6 +163,7 @@ emby-panel/
 │   └── env.example               # 环境变量样例（全部可选）
 ├── docs/                         # 部署/定时任务/迁移/公告/卡密/安全自检/CSV 说明
 ├── examples/                     # CSV 导入模板与导出示例
+├── install.sh                    # Ubuntu 一键安装/升级脚本（systemd、非 root、失败回滚）
 ├── go.mod
 └── Makefile
 ```
