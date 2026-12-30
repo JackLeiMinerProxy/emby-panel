@@ -180,14 +180,25 @@ install_go() {
     warn "国内镜像下载失败，回退官方源 $GO_FALLBACK"
     curl -fsSL --retry 2 -o "$tmp/$tarball" "$GO_FALLBACK/$tarball"
   fi
-  # 官方 SHA256 校验（.sha256 文件仅含十六进制哈希）
-  if curl -fsSL -o "$tmp/$tarball.sha256" "$GO_MIRROR/$tarball.sha256" 2>/dev/null \
-     || curl -fsSL -o "$tmp/$tarball.sha256" "$GO_FALLBACK/$tarball.sha256" 2>/dev/null; then
-    (cd "$tmp" && echo "$(cat "$tarball.sha256")  $tarball" | sha256sum -c -) \
+  # 官方 SHA256 校验：旧的 .sha256 端点如今返回 HTML 重定向页，已不可用；
+  # 改从官方发布清单 JSON 提取哈希（镜像与官网均有同名接口，返回 HTML 时视为不可用并回退）
+  local expected="" src
+  for src in "$GO_MIRROR" "$GO_FALLBACK"; do
+    if curl -fsSL --max-time 60 -o "$tmp/dl.json" "$src/?mode=json&include=all" 2>/dev/null \
+       && grep -q '"files"' "$tmp/dl.json"; then
+      # 去掉空白展平后按对象切行，提取目标安装包的 sha256 字段
+      expected="$(tr -d ' \n\r\t' < "$tmp/dl.json" | tr '{' '\n' \
+        | grep -F "\"filename\":\"$tarball\"" \
+        | grep -oE '"sha256":"[a-f0-9]{64}"' | grep -oE '[a-f0-9]{64}' | head -n1 || true)"
+      [[ -n "$expected" ]] && break
+    fi
+  done
+  if [[ -n "$expected" ]]; then
+    (cd "$tmp" && echo "$expected  $tarball" | sha256sum -c -) \
       || die "Go 安装包 SHA256 校验失败，已中止（请检查网络是否被劫持）"
     ok "Go 安装包校验通过"
   else
-    warn "未能获取官方校验和，跳过校验（请确认网络可信）"
+    warn "未能获取官方校验和，跳过校验（下载走 HTTPS，请确认网络可信）"
   fi
   if [[ -d /usr/local/go ]]; then
     mv /usr/local/go "/usr/local/go.old.$(date +%s)"
